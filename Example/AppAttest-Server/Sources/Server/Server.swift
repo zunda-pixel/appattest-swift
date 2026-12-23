@@ -1,4 +1,5 @@
 import AppAttest
+import AppAttestSwiftCrypto
 import Crypto
 import Foundation
 import Hummingbird
@@ -25,13 +26,13 @@ struct Server {
 actor App {
   var users: [User] = []
   var challenges: [Challenge] = []
-  var countersByKeyId: [String: UInt32] = [:]
+  var countersByKeyId: [Data: UInt32] = [:]
 
   func run() async throws {
     let appAttest = AppAttest(
-      appIDPrefix: <#APP_ID_PREFIX#>,
-      bundleId: <#BUNDLE_ID#>,
-      environment: .development
+      appID: <#APP_ID_PREFIX.BUNDLE_ID#>,
+      environment: .development,
+      cryptography: SwiftCrypto()
     )
 
     let router = Router()
@@ -94,23 +95,26 @@ actor App {
         challengeData: clientData.challenge
       )
 
+      guard let keyId = Data(base64Encoded: clientData.keyId) else {
+        throw HTTPError(.badRequest, message: "Invalid keyId")
+      }
+
       let attestation = try await appAttest.verifyAttestation(
-        challenge: clientData.challenge,
-        keyId: clientData.keyId,
-        attestation: payload.attestation
+        Array(payload.attestation),
+        keyID: Array(keyId),
+        clientData: Array(clientData.challenge),
+        now: Int64(Date.now.timeIntervalSince1970 * 1000)
       )
 
-      try await self.verifyAssertionAndStoreCounter(
-        keyId: clientData.keyId,
-        defaultCounter: attestation.authenticatorData.counter
-      ) { previousCounter in
-        try appAttest.verifyAssertion(
-          assertion: payload.assertion,
-          payload: payload.clientData,
-          certificate: attestation.statement.credentialCertificate,
-          counter: previousCounter
-        )
-      }
+      let previousCounter = await self.counter(keyId: keyId)
+      let assertion = try await appAttest.verifyAssertion(
+        Array(payload.assertion),
+        publicKey: attestation.publicKey,
+        previousCounter: previousCounter,
+        clientData: Array(payload.clientData)
+      )
+      try await self.replaceCounter(
+        keyId: keyId, previous: previousCounter, new: assertion.counter)
 
       let newUser = try JSONDecoder().decode(User.self, from: clientData.body)
 
@@ -157,14 +161,16 @@ actor App {
     challenges.append(challenge)
   }
 
-  func verifyAssertionAndStoreCounter(
-    keyId: String,
-    defaultCounter: UInt32,
-    verify: (UInt32) throws -> UInt32
-  ) rethrows {
-    let previousCounter = countersByKeyId[keyId] ?? defaultCounter
-    let counter = try verify(previousCounter)
-    countersByKeyId[keyId] = counter
+  func counter(keyId: Data) -> UInt32 {
+    countersByKeyId[keyId] ?? 0
+  }
+
+  // Another request can finish while this one verifies its assertion, so compare before replacing.
+  func replaceCounter(keyId: Data, previous: UInt32, new: UInt32) throws {
+    guard counter(keyId: keyId) == previous else {
+      throw AppAttestError.counterReused
+    }
+    countersByKeyId[keyId] = new
   }
 
   func appendUser(_ user: User) {
@@ -179,4 +185,5 @@ actor App {
 enum AppAttestError: Error {
   case challengeNotFound
   case challengeExpired
+  case counterReused
 }

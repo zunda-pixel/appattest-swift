@@ -1,9 +1,8 @@
-import CBOR
-import Crypto
+import AppAttestSwiftCrypto
 import Foundation
 import Testing
 
-@testable import AppAttest
+@_spi(Testing) @testable import AppAttest
 
 /// The sample attestation object from Apple's attestation object validation guide, produced by
 /// an iOS 27 device and therefore carrying the App Attest authenticator extensions.
@@ -100,14 +99,6 @@ private let appleSampleAttestation = """
   xhcHBsZV92YWxpZGF0aW9uX2NhdGVnb3J5XzAxRAEAAAA=
   """
 
-/// The authenticator data of `appleSampleAttestation`, truncated to the bytes an OS older than
-/// iOS 27 would have emitted, i.e. ending right after the credential public key.
-private let preIOS27AttestationAuthenticatorData = """
-  9EZtaPketsEGIMt+Y8coMkRoXuHWRntUFg51MXIFfwNAAAAAAGFwcGF0dGVzdAAAAAAAAAAAIM4EmPWEg/u02g17LGOl\
-  pTj1UtSty5pPqRYZXElhPmVdpQECAyYgASFYIEMyVErPMj23dEQ8qvM59W5+lcck+sLBQlnzZeJEVlCyIlggtfsoW89U\
-  m8tgWUQS52gqJCfuran7Ut/tCxqxftCfqb0=
-  """
-
 /// Attestation authenticator data captured from a device running iOS 27.0 (24A435).
 ///
 /// Unlike Apple's documented sample, this build sets the `ED` flag, so the two fixtures
@@ -125,150 +116,119 @@ private let ios27AssertionAuthenticatorData = """
   bGVfdmFsaWRhdGlvbl9jYXRlZ29yeV8wMUQDAAAA
   """
 
-/// Minimal assertion authenticator data with no trailing bytes, hand built from the relying
-/// party ID of Apple's sample: 32 byte RP ID hash, clear flags, counter 2.
-private let assertionAuthenticatorDataWithoutExtensions =
-  "9EZtaPketsEGIMt+Y8coMkRoXuHWRntUFg51MXIFfwMAAAAAAg=="
+@Suite struct AppleSampleTests {
+  /// When Apple created the receipt: 2026-04-21T18:13:12.153Z. The certificates have expired since.
+  private let creationTime: Int64 = 1_776_795_192_153
+  private let appID = "1234567890.com.example.myapp"
+  private let keyID = decode("zgSY9YSD+7TaDXssY6WlOPVS1K3Lmk+pFhlcSWE+ZV0=")
+  private let cryptography = SwiftCrypto()
 
-private func decodeAuthenticatorData<T: Decodable>(_ type: T.Type, base64: String) throws -> T {
-  // `AuthenticatorData` decodes from a single value, so a JSON encoded `Data` round-trips it
-  // without having to build a whole attestation or assertion object.
-  let encodedData = try JSONEncoder().encode(Data(base64Encoded: base64)!)
-  return try JSONDecoder().decode(type, from: encodedData)
+  private let object: AttestationObject
+  private let leaf: Certificate
+
+  init() throws {
+    object = try AttestationObject(decode(appleSampleAttestation))
+    leaf = try Certificate(object.leaf)
+  }
+
+  private func verifyChain(at now: Int64) async throws {
+    try await CertificateChain(
+      leaf: leaf, intermediate: Certificate(object.intermediate),
+      root: Certificate(TrustAnchors.apple.attestation[...])
+    ).verify(at: now, using: cryptography)
+  }
+
+  private func verifyReceipt(
+    _ receipt: [UInt8]? = nil, appID: String? = nil, publicKey: [UInt8]? = nil, at now: Int64
+  ) async throws {
+    try await Receipt(
+      appID: Array((appID ?? self.appID).utf8), publicKey: publicKey ?? leaf.publicKey.point
+    ).verify(
+      receipt?[...] ?? object.receipt, root: Certificate(TrustAnchors.apple.receipt[...]),
+      at: now, using: cryptography)
+  }
+
+  /// SHA-256 of the files at https://www.apple.com/certificateauthority/
+  @Test func rootsMatchApplesFiles() {
+    #expect(
+      hex(sha256(TrustAnchors.apple.attestation))
+        == "1cb9823ba28ba6ad2d33a006941de2ae4f513ef1d4e831b9f7e0fa7b6242c932")
+    #expect(
+      hex(sha256(TrustAnchors.apple.receipt))
+        == "63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179")
+  }
+
+  @Test func verifiesTheChain() async throws {
+    try await verifyChain(at: creationTime)
+    let expired = await rejection { try await verifyChain(at: 1_782_000_000_000) }
+    #expect(expired == "certificateValidity")
+  }
+
+  @Test func matchesTheKeyID() {
+    #expect(sha256(leaf.publicKey.point) == keyID)
+  }
+
+  @Test func readsTheNonce() throws {
+    // The guide appends the challenge itself instead of its hash, unlike what it describes.
+    let nonce = sha256(object.authenticatorData + Array("example_server_challenge".utf8))
+    #expect(try leaf.appAttestNonce().elementsEqual(nonce))
+  }
+
+  @Test func verifiesTheReceipt() async throws {
+    try await verifyReceipt(at: creationTime)
+    try await verifyReceipt(at: creationTime + 300_000)
+  }
+
+  @Test func rejectsTheReceiptForOtherInput() async throws {
+    let late = await rejection { try await verifyReceipt(at: creationTime + 300_001) }
+    #expect(late == "receiptCreationTime")
+    let otherApp = await rejection { try await verifyReceipt(appID: "other", at: creationTime) }
+    #expect(otherApp == "receiptAppID")
+    let otherKey = await rejection {
+      try await verifyReceipt(publicKey: changedLast(leaf.publicKey.point), at: creationTime)
+    }
+    #expect(otherKey == "receiptPublicKey")
+
+    var receipt = Array(object.receipt)
+    let range = try #require(receipt.firstRange(of: Array("ATTEST".utf8)))
+    receipt[range.lowerBound] ^= 1
+    let changed = await rejection { try await verifyReceipt(receipt, at: creationTime) }
+    #expect(changed == "receiptSignature")
+  }
+
+  /// The app in the sample came with the operating system, which neither environment allows.
+  @Test func rejectsTheCategoryOfTheSample() async {
+    let verifier = AppAttest(appID: appID, environment: .production, cryptography: cryptography)
+    let actual = await rejection {
+      _ = try await verifier.attestation(
+        decode(appleSampleAttestation), keyID: keyID,
+        clientData: Array("example_server_challenge".utf8), now: creationTime)
+    }
+    #expect(actual == "validationCategory")
+  }
+
+  @Test func readsAuthenticatorDataFromADevice() throws {
+    let attestation = decode(ios27AttestationAuthenticatorData)
+    let relyingPartyID = Array(attestation.prefix(32))
+    let credential = try AttestedCredential(
+      AuthenticatorData(attestation[...], relyingPartyID: relyingPartyID, flags: [0xc0]),
+      environment: .development)
+    #expect(credential.extensions.validationCategory == .development)
+    #expect(credential.extensions.bundleVersion == "1")
+    #expect(sha256(credential.publicKey)[...] == credential.id)
+
+    let assertion = try AuthenticatorData(
+      decode(ios27AssertionAuthenticatorData)[...], relyingPartyID: relyingPartyID, flags: [0xc0])
+    #expect(assertion.counter == 1)
+    let extensions = try AuthenticatorExtensions(assertion.rest, environment: .development)
+    #expect(extensions == credential.extensions)
+  }
 }
 
-@Test
-func attestationExposesIOS27Extensions() throws {
-  let attestation = try CBORDecoder().decode(
-    Attestation.self,
-    from: [UInt8](Data(base64Encoded: appleSampleAttestation)!)
-  )
-
-  let extensions = try #require(attestation.authenticatorData.extensions)
-  #expect(extensions.validationCategory == .platform)
-  #expect(extensions.bundleVersion == "1")
+private func decode(_ base64: String) -> [UInt8] {
+  Array(Data(base64Encoded: base64)!)
 }
 
-/// The extensions must stay inside `rawData`, because the nonce Apple puts in the credential
-/// certificate is computed over the whole authenticator data.
-@Test
-func attestationRawDataKeepsTheExtensionBytes() throws {
-  let attestation = try CBORDecoder().decode(
-    Attestation.self,
-    from: [UInt8](Data(base64Encoded: appleSampleAttestation)!)
-  )
-
-  let rawData = attestation.authenticatorData.rawData
-  #expect(rawData.count == 226)
-
-  // Apple's guide appends the challenge itself rather than its hash in this sample.
-  let clientDataHash = Data("example_server_challenge".utf8)
-  let nonce = Data(SHA256.hash(data: rawData + clientDataHash))
-  #expect(nonce.base64EncodedString() == "h7fQbZOkKU5G8BHma2zEAPC6sgcpl2xhlYC0KuYL/24=")
-}
-
-@Test
-func attestationWithoutExtensionsHasNoExtensions() throws {
-  let authenticatorData = try decodeAuthenticatorData(
-    Attestation.AuthenticatorData.self,
-    base64: preIOS27AttestationAuthenticatorData
-  )
-
-  #expect(authenticatorData.extensions == nil)
-}
-
-/// The `ED` flag is set in shipping iOS 27.0 builds but clear in Apple's documented sample, so
-/// the extensions have to be found without consulting it.
-@Test
-func attestationFromADeviceThatSetsTheExtensionDataFlagExposesExtensions() throws {
-  let authenticatorData = try decodeAuthenticatorData(
-    Attestation.AuthenticatorData.self,
-    base64: ios27AttestationAuthenticatorData
-  )
-
-  #expect(authenticatorData.environment == .development)
-  let extensions = try #require(authenticatorData.extensions)
-  #expect(extensions.validationCategory == .development)
-  #expect(extensions.bundleVersion == "1")
-}
-
-@Test
-func assertionExposesIOS27Extensions() throws {
-  let authenticatorData = try decodeAuthenticatorData(
-    Assertion.AuthenticatorData.self,
-    base64: ios27AssertionAuthenticatorData
-  )
-
-  #expect(authenticatorData.counter == 1)
-  let extensions = try #require(authenticatorData.extensions)
-  #expect(extensions.validationCategory == .development)
-  #expect(extensions.bundleVersion == "1")
-}
-
-@Test
-func assertionWithoutExtensionsHasNoExtensions() throws {
-  let authenticatorData = try decodeAuthenticatorData(
-    Assertion.AuthenticatorData.self,
-    base64: assertionAuthenticatorDataWithoutExtensions
-  )
-
-  #expect(authenticatorData.extensions == nil)
-}
-
-@Test
-func validationCategoryDecodesAppleLittleEndianEncoding() throws {
-  #expect(ValidationCategory(cbor: .byteString([0x03, 0x00, 0x00, 0x00])) == .development)
-  // Apple documents the value as a `UInt32`, so a plain integer is accepted too.
-  #expect(ValidationCategory(cbor: .unsignedInt(2)) == .testFlight)
-  #expect(ValidationCategory(cbor: .byteString([0x00, 0x00, 0x00])) == nil)
-  #expect(ValidationCategory(cbor: .textString("4")) == nil)
-}
-
-/// A renamed key must not read as "no extensions", or a server cannot tell a future OS apart
-/// from one that predates the extensions entirely.
-@Test
-func unrecognisedExtensionMapIsReportedWithNoValues() throws {
-  // A CBOR map that carries none of the App Attest keys: {"other": 1}
-  let trailingData = Data([0xA1, 0x65]) + Data("other".utf8) + Data([0x01])
-
-  let decoded = try decodeAuthenticatorData(
-    Assertion.AuthenticatorData.self,
-    base64: (Data(base64Encoded: assertionAuthenticatorDataWithoutExtensions)! + trailingData)
-      .base64EncodedString()
-  )
-
-  let extensions = try #require(decoded.extensions)
-  #expect(extensions.validationCategory == nil)
-  #expect(extensions.bundleVersion == nil)
-}
-
-@Test
-func trailingDataThatIsNotAMapIsNotReportedAsExtensions() throws {
-  // A CBOR text string rather than a map.
-  let trailingData = Data([0x65]) + Data("other".utf8)
-
-  let decoded = try decodeAuthenticatorData(
-    Assertion.AuthenticatorData.self,
-    base64: (Data(base64Encoded: assertionAuthenticatorDataWithoutExtensions)! + trailingData)
-      .base64EncodedString()
-  )
-
-  #expect(decoded.extensions == nil)
-}
-
-/// iOS 27.0 sets `AT` on assertions even though they carry no attested credential data, so the
-/// extension map has to be located by offset rather than by the flags byte.
-@Test
-func assertionSetsTheAttestedCredentialDataFlagWithoutAttestedCredentialData() throws {
-  let authenticatorData = try decodeAuthenticatorData(
-    Assertion.AuthenticatorData.self,
-    base64: ios27AssertionAuthenticatorData
-  )
-
-  let rawData = authenticatorData.rawData
-  let flags = rawData[rawData.startIndex + 32]
-  #expect(flags & 0x40 != 0)
-  #expect(flags & 0x80 != 0)
-  // 32 byte RP ID hash + 1 flags + 4 counter + 62 extension map, with nothing in between.
-  #expect(rawData.count == 99)
+private func hex(_ bytes: [UInt8]) -> String {
+  bytes.map { String(format: "%02x", $0) }.joined()
 }

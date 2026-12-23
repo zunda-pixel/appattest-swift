@@ -4,6 +4,13 @@
 [![](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fzunda-pixel%2Fappattest-swift%2Fbadge%3Ftype%3Dplatforms)](https://swiftpackageindex.com/zunda-pixel/appattest-swift)
 
 
+Verifies App Attest attestations, their receipts and assertions on a server.
+
+- `AppAttest` is the verifier. It has no dependency on Foundation or on a cryptography library, and compiles with Embedded Swift for Wasm.
+- `AppAttestSwiftCrypto` supplies the cryptography from swift-crypto, for ordinary servers.
+
+Verification requires the [authenticator extensions](https://developer.apple.com/documentation/devicecheck/attestation-object-validation-guide) of iOS 27 and later. Older systems do not send them, so their attestations and assertions are rejected.
+
 ## 1. [Server] Generate challenge and return to Client(iOS)
 
 ```swift
@@ -84,6 +91,7 @@ struct Body: Codable {
 
 ```swift
 import AppAttest
+import AppAttestSwiftCrypto
 import Foundation
 
 @main
@@ -98,15 +106,12 @@ actor App {
     assertion: Data,
     bodyData: Data
   ) async throws {
-    let appIDPrefix = ProcessInfo.processInfo.environment["APP_ID_PREFIX"]! // PH3HCZ4AK6
-    let bundleId = ProcessInfo.processInfo.environment["BUNDLE_ID"]! // com.example.memo
-  
     let appAttest = AppAttest(
-      appIDPrefix: appIDPrefix,
-      bundleId: bundleId,
-      environment: .development
+      appID: ProcessInfo.processInfo.environment["APP_ID"]!, // PH3HCZ4AK6.com.example.memo
+      environment: .development,
+      cryptography: SwiftCrypto()
     )
-  
+
     let body = try JSONDecoder().decode(Body.self, from: bodyData)
 
     try verifyChallenge(
@@ -114,22 +119,33 @@ actor App {
       sessionId: sessionId,
       challengeData: body.challenge
     )
-    
+
+    guard let keyId = Data(base64Encoded: body.keyId) else {
+      throw AppAttestError.invalidKeyId
+    }
+
     let attestation = try await appAttest.verifyAttestation(
-      challenge: body.challenge,
-      keyId: body.keyId,
-      attestation: attestation
+      Array(attestation),
+      keyID: Array(keyId),
+      clientData: Array(body.challenge),
+      now: Int64(Date.now.timeIntervalSince1970 * 1000)
     )
-  
-    let previousCounter = countersByKeyId[body.keyId] ?? attestation.authenticatorData.counter
-    let counter = try appAttest.verifyAssertion(
-      assertion: assertion,
-      payload: bodyData,
-      certificate: attestation.statement.credentialCertificate,
-      counter: previousCounter
+
+    // Keep `attestation.publicKey` to verify later assertions of the same key.
+    let previousCounter = countersByKeyId[body.keyId] ?? 0
+    let assertion = try await appAttest.verifyAssertion(
+      Array(assertion),
+      publicKey: attestation.publicKey,
+      previousCounter: previousCounter,
+      clientData: Array(bodyData)
     )
-    countersByKeyId[body.keyId] = counter
-    
+
+    // Another request can finish during the verification. Accept only one with this counter.
+    guard countersByKeyId[body.keyId] ?? 0 == previousCounter else {
+      throw AppAttestError.counterReused
+    }
+    countersByKeyId[body.keyId] = assertion.counter
+
     print(body.name)
     print(body.age)
   }
@@ -148,38 +164,61 @@ actor App {
 }
 ```
 
-## 4. [Server] Read the iOS 27 authenticator extensions
+`verifyAttestation` throws `InvalidAttestation`, and `verifyAssertion` throws `InvalidAssertion`. The `stage` of the latter is for the server's own records. Do not send it to the client.
 
-On iOS 27 and later, App Attest appends [authenticator extensions](https://developer.apple.com/documentation/devicecheck/attestation-object-validation-guide) to the authenticator data. They are exposed as `extensions`, which is `nil` whenever the authenticator data carries no extension map at all. A map whose keys this package does not recognise is reported with every property `nil`, so a future renaming reads as "nothing readable" rather than as an old device. Treat the extensions as an additional signal rather than as a hard requirement.
+## 4. [Server] What verification checks
+
+| Part | Checks |
+| --- | --- |
+| Certificates | Strict DER. Exactly leaf, intermediate and Apple's root, which is built in. Signatures, names, validity, CA constraints and key usage. |
+| Authenticator data | App ID, environment, counter, credential ID, public key and flags. |
+| Nonce | The certificate contains the hash of the authenticator data and `clientData`. |
+| Validation category | `.development` allows only development builds. `.production` allows only TestFlight and the App Store. |
+| Receipt | Apple's signature up to Apple Root CA G3, the App ID, the attested key, the type `ATTEST`, and creation at most 5 minutes ago. |
+| Assertion | App ID, validation category, signature, and a counter above the previous one. |
+
+Your server issues the challenges, accepts each one once, and stores the counter. Both results carry `extensions`, with the validation category and the bundle version of the running app.
+
+A receipt is CMS. Apple writes its outer structures in BER, with indefinite lengths and a split content string, so only those are read as BER. The certificates and the signer in it must be DER.
+
+## 5. Embedded Swift and Wasm
+
+Turn off the default traits, so that SwiftPM does not fetch swift-crypto:
 
 ```swift
-let attestation = try await appAttest.verifyAttestation(
-  challenge: body.challenge,
-  keyId: body.keyId,
-  attestation: attestation
-)
-
-if let extensions = attestation.authenticatorData.extensions {
-  // `apple_validation_category_01`: how the OS validated the running app.
-  switch extensions.validationCategory {
-  case .appStore, .testFlight:
-    break
-  case nil:
-    // The map carried no readable category; fall back to the other checks.
-    break
-  default:
-    // Development, enterprise, Developer ID, locally signed, ...
-    throw AppAttestError.unexpectedValidationCategory
-  }
-
-  // `apple_bundle_version_01`: the bundle version of the running app.
-  print(extensions.bundleVersion ?? "unknown")
-}
+.package(url: "https://github.com/zunda-pixel/appattest-swift", revision: "...", traits: [])
 ```
 
-Assertions carry the same extensions on `Assertion.AuthenticatorData.extensions`, but `verifyAssertion` returns only the counter, so reaching them means decoding the assertion yourself with `CBORDecoder().decode(Assertion.self, from: [UInt8](assertion))`.
+The package pins a [fork of swift-asn1](https://github.com/zunda-pixel/swift-asn1/tree/embedded) by revision, because no release of swift-asn1 compiles with Embedded Swift. SwiftPM therefore accepts this package only by revision or branch, not by version.
 
-Those extension bytes sit inside the `rawData` that `verifyAssertion` checks the P-256 signature over, so they are authentic as soon as that call has succeeded **for the same bytes**. The hazard is not that they go unverified, it is that nothing ties the decode to the verification: decode the exact `Data` you passed to `verifyAssertion`, after it returned, and treat an `Assertion` decoded without a matching successful call as attacker-controlled input.
+Implement `AppAttestCryptography` with the cryptography of the host. With [swift-webcrypto](https://github.com/zunda-pixel/swift-webcrypto):
 
-> [!NOTE]
-> The WebAuthn flags byte is not a reliable signal here. `ED` (extension data included) is set by iOS 27.0 but clear in the sample in Apple's validation guide, and iOS 27.0 sets `AT` on assertions that carry no attested credential data. The extensions are therefore located by the trailing CBOR rather than by the flags. The full authenticator data is still kept in `rawData` and used for nonce and signature verification.
+```swift
+import AppAttest
+import WebCrypto
+
+struct HostCryptography: AppAttestCryptography {
+  func sha256(_ data: [UInt8]) async throws -> [UInt8] {
+    try await SHA256.hash(data)
+  }
+
+  func isValidSignature(
+    _ signature: [UInt8],
+    for message: [UInt8],
+    publicKey: [UInt8],
+    curve: AppAttestCurve,
+    hash: AppAttestHash
+  ) async throws -> Bool {
+    switch (curve, hash) {
+    case (.p256, .sha256):
+      try await ECDSA<P256, SHA256>.PublicKey(x963: publicKey).isValid(signature, for: message)
+    case (.p256, .sha384):
+      try await ECDSA<P256, SHA384>.PublicKey(x963: publicKey).isValid(signature, for: message)
+    case (.p384, .sha256):
+      try await ECDSA<P384, SHA256>.PublicKey(x963: publicKey).isValid(signature, for: message)
+    case (.p384, .sha384):
+      try await ECDSA<P384, SHA384>.PublicKey(x963: publicKey).isValid(signature, for: message)
+    }
+  }
+}
+```

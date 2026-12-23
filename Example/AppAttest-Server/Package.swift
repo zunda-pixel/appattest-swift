@@ -18,6 +18,7 @@ let package = Package(
       dependencies: [
         .product(name: "Hummingbird", package: "hummingbird"),
         .product(name: "AppAttest", package: "appattest-swift"),
+        .product(name: "AppAttestSwiftCrypto", package: "appattest-swift"),
       ]
     )
   ]

@@ -1,31 +1,12 @@
 {
-  "originHash" : "85a55f90dafddae54d20b6e16bc16ea8221ff6022eb5f8fc136adb1f25535476",
+  "originHash" : "571df0161323c362733ec39a09285c4ca2795d20b1e9675634c46c993cf44016",
   "pins" : [
     {
       "identity" : "swift-asn1",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-asn1.git",
+      "location" : "https://github.com/zunda-pixel/swift-asn1.git",
       "state" : {
-        "revision" : "eb50cbd14606a9161cbc5d452f18797c90ef0bab",
-        "version" : "1.7.0"
-      }
-    },
-    {
-      "identity" : "swift-cbor",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/brokenhandsio/swift-cbor",
-      "state" : {
-        "revision" : "6ee2fa73aa6470fd1b6364757b88fdb2602ca4f5",
-        "version" : "0.3.0"
-      }
-    },
-    {
-      "identity" : "swift-certificates",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-certificates",
-      "state" : {
-        "revision" : "64101f4859486cba9480e325a1faeac9343a1300",
-        "version" : "1.22.0"
+        "revision" : "c0e01cbbbec1eaa5266e9e1f846c3cd0d73e4270"
       }
     },
     {
@@ -33,8 +14,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-crypto.git",
       "state" : {
-        "revision" : "1b6b2e274e85105bfa155183145a1dcfd63331f1",
-        "version" : "4.5.0"
+        "revision" : "df01f95c89b1e93435419ed15ffd51c9d98293db",
+        "version" : "5.4.0"
       }
     }
   ],

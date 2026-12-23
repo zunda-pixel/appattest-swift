@@ -7,11 +7,28 @@ jobs:
     runs-on: ubuntu-24.04-arm
     container: swift:latest
     steps:
-    - uses: actions/checkout@v7.0.1
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - run: swift build
+    - run: swift test
+  embedded:
+    runs-on: ubuntu-24.04-arm
+    # The Wasm SDK works only with the same version of the compiler.
+    container: swift:6.4.4@sha256:59c13ac6d7906b5e6ce9a8c2173c561ff8e21b9a0da3273a4953d880b3c89b1e
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Install the Wasm SDK
+      run: |
+        apt-get update
+        apt-get install -y --no-install-recommends curl
+        sdk="swift-6.4.4-RELEASE_wasm.artifactbundle.tar.gz"
+        curl -fsSLO "https://download.swift.org/swift-6.4.4-release/wasm-sdk/swift-6.4.4-RELEASE/$sdk"
+        echo "01e9c7af493f398d545050d5279901fff0fd9f3d0bd2fb345fd5ea862063a734  $sdk" | sha256sum -c
+        swift sdk install "$sdk"
+        rm "$sdk"
+    - run: swift build --target AppAttest --disable-default-traits --swift-sdk swift-6.4.4-RELEASE_wasm-embedded
   lint:
     runs-on: ubuntu-24.04-arm
     container: swift:latest
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: swift format lint -r -p -s .

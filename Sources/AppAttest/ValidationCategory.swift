@@ -1,5 +1,3 @@
-import CBOR
-
 /// The value of the `apple_validation_category_01` authenticator extension.
 ///
 /// It reports how the operating system validated the executable that produced the
@@ -39,22 +37,4 @@ public struct ValidationCategory: RawRepresentable, Sendable, Hashable {
   public static let oopJIT = ValidationCategory(rawValue: 9)
   /// An executable without a validation category. (`CS_VALIDATION_CATEGORY_NONE`)
   public static let noValidation = ValidationCategory(rawValue: 10)
-}
-
-extension ValidationCategory {
-  /// Apple encodes the category as a four byte little endian `UInt32` byte string, but
-  /// documents it as a `UInt32`, so both encodings are accepted.
-  init?(cbor: CBOR) {
-    if let bytes = cbor.bytes {
-      guard bytes.count == 4 else { return nil }
-      let rawValue = bytes.reversed().reduce(UInt32(0)) { value, byte in
-        value << 8 | UInt32(byte)
-      }
-      self.init(rawValue: rawValue)
-    } else if let value = cbor.uint64, let rawValue = UInt32(exactly: value) {
-      self.init(rawValue: rawValue)
-    } else {
-      return nil
-    }
-  }
 }

@@ -112,14 +112,18 @@ struct SignerInfo {
       let id = try Self.id(nodes.required())
       let hash = try digestAlgorithm(nodes.required())
       let signedAttributes = try BER.optionalImplicitlyTagged(
-        &nodes, tagNumber: 0, tagClass: .contextSpecific
+        &nodes,
+        tagNumber: 0,
+        tagClass: .contextSpecific
       ) { try SignedAttributes(DER.parse($0.encodedBytes)) }
       let algorithm = try BER.sequence(nodes.required(), identifier: .sequence) {
         try ASN1ObjectIdentifier(berEncoded: &$0)
       }
       // CMS allows another hash here than for the content, but there is no reason to mix them.
       try require(
-        algorithm == (hash == .sha256 ? .ecdsaWithSHA256 : .ecdsaWithSHA384), .signedData)
+        algorithm == (hash == .sha256 ? .ecdsaWithSHA256 : .ecdsaWithSHA384),
+        .signedData
+      )
       let signature = try ASN1OctetString(berEncoded: &nodes).bytes
       // Nothing authenticates the unsigned attributes, and nothing here uses them.
       _ = BER.optionalImplicitlyTagged(&nodes, tagNumber: 1, tagClass: .contextSpecific) { $0 }
@@ -130,7 +134,8 @@ struct SignerInfo {
   private static func id(_ node: ASN1Node) throws -> ID {
     if node.identifier == .context(0) {
       return .subjectKeyIdentifier(
-        try ASN1OctetString(berEncoded: node, withIdentifier: .context(0)).bytes)
+        try ASN1OctetString(berEncoded: node, withIdentifier: .context(0)).bytes
+      )
     }
     return try BER.sequence(node, identifier: .sequence) {
       .issuerAndSerialNumber(try $0.required().encodedBytes, try $0.required().encodedBytes)
@@ -146,7 +151,10 @@ struct SignedAttributes {
   fileprivate init(_ node: ASN1Node) throws {
     // Rejects attributes out of DER order, which RFC 5652 would have the verifier sort.
     let attributes = try DER.set(
-      of: Attribute.self, identifier: .context(0), rootNode: node)
+      of: Attribute.self,
+      identifier: .context(0),
+      rootNode: node
+    )
     let contentType = try Self.onlyValue(.cmsContentType, in: attributes)
     try require(ASN1ObjectIdentifier(derEncoded: contentType) == .cmsData, .signedAttributes)
     let messageDigest = try Self.onlyValue(.cmsMessageDigest, in: attributes)
@@ -155,7 +163,8 @@ struct SignedAttributes {
   }
 
   private static func onlyValue(
-    _ id: ASN1ObjectIdentifier, in attributes: [Attribute]
+    _ id: ASN1ObjectIdentifier,
+    in attributes: [Attribute]
   ) throws -> ASN1Node {
     let found = attributes.filter { $0.id == id }
     guard found.count == 1, found[0].values.count == 1 else { throw Rejection.signedAttributes }

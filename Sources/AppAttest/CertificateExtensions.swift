@@ -57,7 +57,8 @@ struct CertificateExtensions {
   ]
 
   private static func requireSupported(
-    _ id: ASN1ObjectIdentifier, _ value: ArraySlice<UInt8>
+    _ id: ASN1ObjectIdentifier,
+    _ value: ArraySlice<UInt8>
   ) throws {
     switch id {
     case .basicConstraints, .keyUsage:
@@ -86,14 +87,17 @@ struct CertificateExtensions {
     try DER.sequence(node, identifier: .sequence) {
       let id = try ASN1ObjectIdentifier(derEncoded: &$0)
       try require(
-        id == .certificationPracticeStatement || id == .userNotice, .certificateExtensions)
+        id == .certificationPracticeStatement || id == .userNotice,
+        .certificateExtensions
+      )
       _ = try $0.required()
     }
   }
 
   /// Requires a SEQUENCE OF with at least one element.
   private static func requireSequence(
-    _ node: ASN1Node, _ requireElement: (ASN1Node) throws -> Void
+    _ node: ASN1Node,
+    _ requireElement: (ASN1Node) throws -> Void
   ) throws {
     try DER.sequence(node, identifier: .sequence) { nodes in
       try requireElement(nodes.required())

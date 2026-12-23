@@ -40,13 +40,17 @@ struct Certificate {
     (serialNumber, issuer, validity, subject, publicKey, extensions) =
       try DER.sequence(body, identifier: .sequence) { nodes in
         let version = try DER.explicitlyTagged(
-          &nodes, tagNumber: 0, tagClass: .contextSpecific
+          &nodes,
+          tagNumber: 0,
+          tagClass: .contextSpecific
         ) { try Int(derEncoded: $0) }
         try require(version == 2, .certificateVersion)
         let serialNumber = try nodes.required()
         try require(serialNumber.identifier == .integer, .certificateVersion)
         try require(
-          nodes.required().encodedBytes == algorithm.encodedBytes, .certificateAlgorithm)
+          nodes.required().encodedBytes == algorithm.encodedBytes,
+          .certificateAlgorithm
+        )
         return (
           serialNumber.encodedBytes,
           try nodes.required().encodedBytes,
@@ -63,7 +67,10 @@ struct Certificate {
   private static func signatureHash(_ node: ASN1Node) throws -> AppAttestHash {
     // RFC 5758 leaves no parameters here.
     switch try DER.sequence(
-      node, identifier: .sequence, { try ASN1ObjectIdentifier(derEncoded: &$0) })
+      node,
+      identifier: .sequence,
+      { try ASN1ObjectIdentifier(derEncoded: &$0) }
+    )
     {
     case .ecdsaWithSHA256: .sha256
     case .ecdsaWithSHA384: .sha384

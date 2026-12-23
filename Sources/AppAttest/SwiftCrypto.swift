@@ -30,7 +30,10 @@
     }
 
     private func isValidSignature(
-      _ signature: [UInt8], for digest: some Digest, _ publicKey: [UInt8], _ curve: AppAttestCurve
+      _ signature: [UInt8],
+      for digest: some Digest,
+      _ publicKey: [UInt8],
+      _ curve: AppAttestCurve
     ) throws -> Bool {
       switch curve {
       case .p256:

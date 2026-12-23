@@ -1,5 +1,4 @@
 import AppAttest
-import AppAttestSwiftCrypto
 import Crypto
 import Foundation
 import Hummingbird
@@ -31,8 +30,7 @@ actor App {
   func run() async throws {
     let appAttest = AppAttest(
       appID: <#APP_ID_PREFIX.BUNDLE_ID#>,
-      environment: .development,
-      cryptography: SwiftCrypto()
+      environment: .development
     )
 
     let router = Router()
@@ -114,7 +112,10 @@ actor App {
         clientData: Array(payload.clientData)
       )
       try await self.replaceCounter(
-        keyId: keyId, previous: previousCounter, new: assertion.counter)
+        keyId: keyId,
+        previous: previousCounter,
+        new: assertion.counter
+      )
 
       let newUser = try JSONDecoder().decode(User.self, from: clientData.body)
 

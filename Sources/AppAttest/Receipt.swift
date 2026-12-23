@@ -25,8 +25,12 @@ struct Receipt {
     // receipts.
     try require(signer.extensions[.appAttestReceiptSigning] != nil, .receiptIssuer)
     try await Self.verifyChain(
-      from: signer, through: signedData.possibleIssuers(of: signer), to: root, at: now,
-      using: cryptography)
+      from: signer,
+      through: signedData.possibleIssuers(of: signer),
+      to: root,
+      at: now,
+      using: cryptography
+    )
 
     stage = .receiptSignature
     try await Self.verifySignature(signedData, by: signer.publicKey, using: cryptography)

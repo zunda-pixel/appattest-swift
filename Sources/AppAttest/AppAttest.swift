@@ -11,7 +11,11 @@ public struct AppAttest<Cryptography: AppAttestCryptography>: Sendable {
   ///   `1234567890.com.example.myapp`.
   public init(appID: String, environment: AppAttestEnvironment, cryptography: Cryptography) {
     self.init(
-      appID: appID, environment: environment, cryptography: cryptography, trustAnchors: .apple)
+      appID: appID,
+      environment: environment,
+      cryptography: cryptography,
+      trustAnchors: .apple
+    )
   }
 
   @_spi(Testing) public init(
@@ -86,7 +90,12 @@ extension AppAttest {
     var stage = InvalidAttestation.Stage.format
     do {
       return try await attestation(
-        object, keyID: keyID, clientData: clientData, now: now, stage: &stage)
+        object,
+        keyID: keyID,
+        clientData: clientData,
+        now: now,
+        stage: &stage
+      )
     } catch {
       throw InvalidAttestation(stage: stage)
     }
@@ -115,7 +124,9 @@ extension AppAttest {
 
     stage = .extensions
     let extensions = try AuthenticatorExtensions(
-      credential.extensionData, environment: environment)
+      credential.extensionData,
+      environment: environment
+    )
 
     stage = .certificate
     let leaf = try Certificate(object.leaf)
@@ -128,9 +139,13 @@ extension AppAttest {
     stage = .publicKey
     let publicKey = leaf.publicKey.point
     try require(
-      leaf.publicKey.curve == .p256 && publicKey == credential.publicKey, .publicKey)
+      leaf.publicKey.curve == .p256 && publicKey == credential.publicKey,
+      .publicKey
+    )
     try await require(
-      cryptography.sha256(publicKey) == keyID && credential.id.elementsEqual(keyID), .keyID)
+      cryptography.sha256(publicKey) == keyID && credential.id.elementsEqual(keyID),
+      .keyID
+    )
 
     stage = .nonce
     let clientDataHash = try await cryptography.sha256(clientData)
@@ -145,7 +160,10 @@ extension AppAttest {
       stage: &stage
     )
     return VerifiedAttestation(
-      publicKey: publicKey, receipt: Array(object.receipt), extensions: extensions)
+      publicKey: publicKey,
+      receipt: Array(object.receipt),
+      extensions: extensions
+    )
   }
 }
 
@@ -223,8 +241,12 @@ extension AppAttest {
     var stage = InvalidAssertion.Stage.decode
     do {
       return try await assertion(
-        object, publicKey: publicKey, previousCounter: previousCounter, clientData: clientData,
-        stage: &stage)
+        object,
+        publicKey: publicKey,
+        previousCounter: previousCounter,
+        clientData: clientData,
+        stage: &stage
+      )
     } catch {
       throw InvalidAssertion(stage: stage)
     }
@@ -264,7 +286,12 @@ extension AppAttest {
     let nonce = try await cryptography.sha256(authenticatorData + clientDataHash)
     try await require(
       cryptography.isValidSignature(
-        rawSignature, for: nonce, publicKey: publicKey, curve: .p256, hash: .sha256),
+        rawSignature,
+        for: nonce,
+        publicKey: publicKey,
+        curve: .p256,
+        hash: .sha256
+      ),
       .signature
     )
     return VerifiedAssertion(counter: data.counter, extensions: extensions)

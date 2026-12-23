@@ -21,11 +21,14 @@ struct CertificateChain {
   }
 
   private static func requireAuthority(
-    _ certificate: Certificate, intermediatesBelow count: Int
+    _ certificate: Certificate,
+    intermediatesBelow count: Int
   ) throws {
     let extensions = certificate.extensions
     try require(
-      extensions.isAuthority && extensions.pathLength ?? count >= count, .certificateAuthority)
+      extensions.isAuthority && extensions.pathLength ?? count >= count,
+      .certificateAuthority
+    )
     try require(extensions.usage?.certificateSigning ?? false, .certificateUsage)
   }
 

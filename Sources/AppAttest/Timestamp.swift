@@ -67,7 +67,12 @@ struct Timestamp {
   }
 
   private static func milliseconds(
-    _ year: Int64, _ month: Int64, _ day: Int64, _ hour: Int64, _ minute: Int64, _ second: Int64
+    _ year: Int64,
+    _ month: Int64,
+    _ day: Int64,
+    _ hour: Int64,
+    _ minute: Int64,
+    _ second: Int64
   ) throws -> Int64 {
     let isLeapYear = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
     let monthLength: Int64 =

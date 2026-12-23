@@ -10,7 +10,10 @@ import Testing
     func sha256(_ data: [UInt8]) -> [UInt8] { AppAttestTests.sha256(data) }
     func sha384(_ data: [UInt8]) -> [UInt8] { SwiftCrypto().sha384(data) }
     func isValidSignature(
-      _ signature: [UInt8], for message: [UInt8], publicKey: [UInt8], curve: AppAttestCurve,
+      _ signature: [UInt8],
+      for message: [UInt8],
+      publicKey: [UInt8],
+      curve: AppAttestCurve,
       hash: AppAttestHash
     ) -> Bool { true }
   }
@@ -24,7 +27,11 @@ import Testing
     let valid = device.statement()
     let object = valid.encoded
     let expected = try await device.verifier.verifyAttestation(
-      object, keyID: device.keyID, clientData: device.clientData, now: SyntheticDevice.now)
+      object,
+      keyID: device.keyID,
+      clientData: device.clientData,
+      now: SyntheticDevice.now
+    )
     let accepting = device.verifier(using: AcceptingCrypto())
     var acceptedCount = 0
     for round in 0..<6000 {
@@ -42,7 +49,11 @@ import Testing
       if round % 5 != 0 { changed = statement.encoded }
       do {
         let result = try await device.verifier.verifyAttestation(
-          changed, keyID: device.keyID, clientData: device.clientData, now: SyntheticDevice.now)
+          changed,
+          keyID: device.keyID,
+          clientData: device.clientData,
+          now: SyntheticDevice.now
+        )
         // Nothing signs some fields around the signature in a receipt, such as the CMS version.
         #expect(result.publicKey == expected.publicKey)
         #expect(result.extensions == expected.extensions)
@@ -50,7 +61,11 @@ import Testing
         acceptedCount += 1
       } catch {}
       _ = try? await accepting.verifyAttestation(
-        changed, keyID: device.keyID, clientData: device.clientData, now: SyntheticDevice.now)
+        changed,
+        keyID: device.keyID,
+        clientData: device.clientData,
+        now: SyntheticDevice.now
+      )
     }
     #expect(acceptedCount < 10)
   }
@@ -64,7 +79,11 @@ import Testing
       guard changed != object else { continue }
       await #expect(throws: InvalidAssertion.self) {
         try await device.verifier.verifyAssertion(
-          changed, publicKey: device.publicKey, previousCounter: 0, clientData: device.clientData)
+          changed,
+          publicKey: device.publicKey,
+          previousCounter: 0,
+          clientData: device.clientData
+        )
       }
     }
   }
@@ -75,8 +94,11 @@ import Testing
     for count in attestation.indices {
       await #expect(throws: InvalidAttestation.self) {
         try await device.verifier.verifyAttestation(
-          Array(attestation[..<count]), keyID: device.keyID, clientData: device.clientData,
-          now: SyntheticDevice.now)
+          Array(attestation[..<count]),
+          keyID: device.keyID,
+          clientData: device.clientData,
+          now: SyntheticDevice.now
+        )
       }
     }
     let receipt = device.statement().receipt

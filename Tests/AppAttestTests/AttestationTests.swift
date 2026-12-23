@@ -9,7 +9,9 @@ struct RejectedDevice: CustomTestStringConvertible, Sendable {
   let edit: @Sendable (inout SyntheticDevice) -> Void
 
   init(
-    _ name: String, _ reason: String, _ edit: @escaping @Sendable (inout SyntheticDevice) -> Void
+    _ name: String,
+    _ reason: String,
+    _ edit: @escaping @Sendable (inout SyntheticDevice) -> Void
   ) {
     testDescription = name
     self.reason = reason
@@ -21,13 +23,20 @@ private func attest(_ device: SyntheticDevice, _ object: [UInt8]? = nil) async t
   -> VerifiedAttestation
 {
   try await device.verifier.verifyAttestation(
-    object ?? device.statement().encoded, keyID: device.keyID, clientData: device.clientData,
-    now: SyntheticDevice.now)
+    object ?? device.statement().encoded,
+    keyID: device.keyID,
+    clientData: device.clientData,
+    now: SyntheticDevice.now
+  )
 }
 
 private func expectRejection(
-  _ device: SyntheticDevice, _ reason: String, object: [UInt8]? = nil, keyID: [UInt8]? = nil,
-  clientData: [UInt8]? = nil, now: Int64 = SyntheticDevice.now
+  _ device: SyntheticDevice,
+  _ reason: String,
+  object: [UInt8]? = nil,
+  keyID: [UInt8]? = nil,
+  clientData: [UInt8]? = nil,
+  now: Int64 = SyntheticDevice.now
 ) async {
   let object = object ?? device.statement().encoded
   let keyID = keyID ?? device.keyID
@@ -35,12 +44,21 @@ private func expectRejection(
   var stage = InvalidAttestation.Stage.format
   let actual = await rejection {
     _ = try await device.verifier.attestation(
-      object, keyID: keyID, clientData: clientData, now: now, stage: &stage)
+      object,
+      keyID: keyID,
+      clientData: clientData,
+      now: now,
+      stage: &stage
+    )
   }
   #expect(actual == reason)
   await #expect(throws: InvalidAttestation(stage: stage)) {
     try await device.verifier.verifyAttestation(
-      object, keyID: keyID, clientData: clientData, now: now)
+      object,
+      keyID: keyID,
+      clientData: clientData,
+      now: now
+    )
   }
 }
 
@@ -48,17 +66,23 @@ private func expectRejection(
   @Test(
     arguments: [
       (AppAttestEnvironment.development, 3), (.production, 2), (.production, 4),
-    ] as [(AppAttestEnvironment, UInt8)], [0x40, 0xc0] as [UInt8])
+    ] as [(AppAttestEnvironment, UInt8)],
+    [0x40, 0xc0] as [UInt8]
+  )
   func acceptsAttestation(
-    _ distribution: (environment: AppAttestEnvironment, category: UInt8), flags: UInt8
+    _ distribution: (environment: AppAttestEnvironment, category: UInt8),
+    flags: UInt8
   ) async throws {
     var device = SyntheticDevice(environment: distribution.environment)
     device.extensions = SyntheticDevice.extensions(category: distribution.category)
     device.attestationFlags = flags
     let statement = device.statement()
     let result = try await device.verifier.verifyAttestation(
-      statement.encoded, keyID: device.keyID, clientData: device.clientData,
-      now: SyntheticDevice.now)
+      statement.encoded,
+      keyID: device.keyID,
+      clientData: device.clientData,
+      now: SyntheticDevice.now
+    )
     #expect(result.publicKey == device.publicKey)
     #expect(result.receipt == statement.receipt)
     #expect(result.extensions.validationCategory.rawValue == UInt32(distribution.category))
@@ -69,7 +93,10 @@ private func expectRejection(
     let device = SyntheticDevice()
     let object = device.statement().encoded
     let apple = AppAttest(
-      appID: device.appID, environment: .development, cryptography: SwiftCrypto())
+      appID: device.appID,
+      environment: .development,
+      cryptography: SwiftCrypto()
+    )
     // The other synthetic root has the same name but another key.
     for (verifier, reason) in [
       (SyntheticDevice().verifier, "certificateSignature"), (apple, "certificateIssuer"),
@@ -77,8 +104,12 @@ private func expectRejection(
       var stage = InvalidAttestation.Stage.format
       let actual = await rejection {
         _ = try await verifier.attestation(
-          object, keyID: device.keyID, clientData: device.clientData, now: SyntheticDevice.now,
-          stage: &stage)
+          object,
+          keyID: device.keyID,
+          clientData: device.clientData,
+          now: SyntheticDevice.now,
+          stage: &stage
+        )
       }
       #expect(actual == reason)
     }
@@ -285,7 +316,8 @@ typealias CertificatePath = any WritableKeyPath<SyntheticDevice, SyntheticCertif
   @Test(
     arguments: [
       \SyntheticDevice.leaf, \.intermediate, \.receipt.signer, \.receipt.intermediate,
-    ] as [CertificatePath])
+    ] as [CertificatePath]
+  )
   func acceptsCriticalKeyUsageAndPolicies(
     _ certificate: CertificatePath
   ) async throws {
@@ -298,12 +330,15 @@ typealias CertificatePath = any WritableKeyPath<SyntheticDevice, SyntheticCertif
           oid([1, 2, 840, 113635, 100, 5, 1]),
           sequence(
             sequence(oid([1, 3, 6, 1, 5, 5, 7, 2, 2]), sequence()),
-            sequence(oid([1, 3, 6, 1, 5, 5, 7, 2, 1]), tlv(0x16, Array("https:".utf8))))),
+            sequence(oid([1, 3, 6, 1, 5, 5, 7, 2, 1]), tlv(0x16, Array("https:".utf8)))
+          )
+        ),
       ]),
     ]
     _ = try await attest(device)
     device[keyPath: certificate].otherExtensions.append(
-      SyntheticCertificate.extension([1, 2, 3], critical: true, [0x05, 0x00]))
+      SyntheticCertificate.extension([1, 2, 3], critical: true, [0x05, 0x00])
+    )
     await #expect(throws: InvalidAttestation.self) { try await attest(device) }
   }
 
@@ -372,7 +407,9 @@ typealias CertificatePath = any WritableKeyPath<SyntheticDevice, SyntheticCertif
     },
     RejectedDevice("huge path length", "ASN1Error") {
       $0.intermediate.basicConstraints = sequence(
-        SyntheticCertificate.true, tlv(0x02, [UInt8](repeating: 0x7f, count: 9)))
+        SyntheticCertificate.true,
+        tlv(0x02, [UInt8](repeating: 0x7f, count: 9))
+      )
     },
     RejectedDevice("path length without CA", "certificateExtensions") {
       $0.leaf.basicConstraints = sequence(integer(0))
@@ -495,17 +532,20 @@ typealias CertificatePath = any WritableKeyPath<SyntheticDevice, SyntheticCertif
     RejectedDevice("RSA key", "certificateKey") {
       $0.leaf.publicKeyInfo = sequence(
         sequence(oid([1, 2, 840, 113549, 1, 1, 1]), oid([1, 2, 840, 10045, 3, 1, 7])),
-        tlv(0x03, [0], $0.publicKey))
+        tlv(0x03, [0], $0.publicKey)
+      )
     },
     RejectedDevice("P-521 key", "certificateKey") {
       $0.leaf.publicKeyInfo = sequence(
         sequence(oid([1, 2, 840, 10045, 2, 1]), oid([1, 3, 132, 0, 35])),
-        tlv(0x03, [0], $0.publicKey))
+        tlv(0x03, [0], $0.publicKey)
+      )
     },
     RejectedDevice("compressed key", "certificateKey") {
       $0.leaf.publicKeyInfo = sequence(
         sequence(oid([1, 2, 840, 10045, 2, 1]), oid([1, 2, 840, 10045, 3, 1, 7])),
-        tlv(0x03, [0, 2], Array($0.publicKey[1..<33])))
+        tlv(0x03, [0, 2], Array($0.publicKey[1..<33]))
+      )
     },
     RejectedDevice("P-384 attested key", "publicKey") {
       $0.leaf.publicKeyInfo = SyntheticKey.p384().publicKeyInfo
@@ -546,8 +586,10 @@ typealias CertificatePath = any WritableKeyPath<SyntheticDevice, SyntheticCertif
     let ranges = statement.certificates[index].ranges(of: name)
     statement.certificates[index][ranges.last!.lowerBound] ^= 0x20
     await expectRejection(
-      device, index == 0 ? "certificateSignature" : "certificateIssuer",
-      object: statement.encoded)
+      device,
+      index == 0 ? "certificateSignature" : "certificateIssuer",
+      object: statement.encoded
+    )
   }
 
   /// Every signature and name is right here, so only the length of the chain is wrong.
@@ -613,11 +655,17 @@ typealias CertificatePath = any WritableKeyPath<SyntheticDevice, SyntheticCertif
 enum CriticalExtension {
   static func keyUsage(_ purposes: [[UInt8]]) -> [UInt8] {
     SyntheticCertificate.extension(
-      .extendedKeyUsage, critical: true, sequence(purposes.flatMap { $0 }))
+      .extendedKeyUsage,
+      critical: true,
+      sequence(purposes.flatMap { $0 })
+    )
   }
   static func policies(_ policies: [[UInt8]]) -> [UInt8] {
     SyntheticCertificate.extension(
-      .certificatePolicies, critical: true, sequence(policies.flatMap { $0 }))
+      .certificatePolicies,
+      critical: true,
+      sequence(policies.flatMap { $0 })
+    )
   }
 }
 
@@ -631,7 +679,9 @@ func changedLast(_ bytes: [UInt8]) -> [UInt8] {
 
 @Suite struct ReceiptTests {
   private static let keyIdentifier = SyntheticCertificate.extension(
-    .subjectKeyIdentifier, octets(SyntheticReceipt.keyIdentifier))
+    .subjectKeyIdentifier,
+    octets(SyntheticReceipt.keyIdentifier)
+  )
 
   @Test(arguments: SyntheticReceipt.Encoding.allCases, [false, true])
   func acceptsEveryForm(_ encoding: SyntheticReceipt.Encoding, hasAttributes: Bool) async throws {
@@ -639,7 +689,9 @@ func changedLast(_ bytes: [UInt8]) -> [UInt8] {
     device.receipt.encoding = encoding
     if hasAttributes { device.receipt.signedAttributes = SyntheticReceipt.standardAttributes }
     device.receipt.unsignedAttributes = tlv(
-      0xa1, SyntheticReceipt.attribute([1, 2, 3], [0x05, 0x00]))
+      0xa1,
+      SyntheticReceipt.attribute([1, 2, 3], [0x05, 0x00])
+    )
     _ = try await attest(device)
   }
 
@@ -685,7 +737,9 @@ func changedLast(_ bytes: [UInt8]) -> [UInt8] {
     var other = device.receipt.signer
     other.serialNumber = integer(7)
     other.publicKeyInfo = sequence(
-      sequence(oid([1, 2, 840, 113549, 1, 1, 1]), [0x05, 0x00]), tlv(0x03, [0, 1]))
+      sequence(oid([1, 2, 840, 113549, 1, 1, 1]), [0x05, 0x00]),
+      tlv(0x03, [0, 1])
+    )
     var malformedIdentifier = device.receipt.signer
     malformedIdentifier.serialNumber = integer(8)
     malformedIdentifier.otherExtensions = [
@@ -785,7 +839,9 @@ func changedLast(_ bytes: [UInt8]) -> [UInt8] {
     },
     RejectedDevice("signer certificate with an RSA key", "signerCertificate") {
       $0.receipt.signer.publicKeyInfo = sequence(
-        sequence(oid([1, 2, 840, 113549, 1, 1, 1]), [0x05, 0x00]), tlv(0x03, [0, 1]))
+        sequence(oid([1, 2, 840, 113549, 1, 1, 1]), [0x05, 0x00]),
+        tlv(0x03, [0, 1])
+      )
     },
     RejectedDevice("revocation lists", "ASN1Error") { $0.receipt.revocationLists = tlv(0xa1) },
 
@@ -796,7 +852,9 @@ func changedLast(_ bytes: [UInt8]) -> [UInt8] {
     },
     RejectedDevice("other issuer", "signerCertificate") {
       $0.receipt.signerIdentifier = sequence(
-        SyntheticCertificate.name("Other"), $0.receipt.signer.serialNumber)
+        SyntheticCertificate.name("Other"),
+        $0.receipt.signer.serialNumber
+      )
     },
     RejectedDevice("other key identifier", "signerCertificate") {
       $0.receipt.signer.otherExtensions.append(keyIdentifier)
@@ -888,7 +946,9 @@ func changedLast(_ bytes: [UInt8]) -> [UInt8] {
       $0.receipt.signedAttributes = {
         [
           SyntheticReceipt.attribute(
-            [1, 2, 840, 113549, 1, 9, 3], oid([1, 2, 840, 113549, 1, 7, 2])),
+            [1, 2, 840, 113549, 1, 9, 3],
+            oid([1, 2, 840, 113549, 1, 7, 2])
+          ),
           SyntheticReceipt.digestAttribute($0),
         ]
       }

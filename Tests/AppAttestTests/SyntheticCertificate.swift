@@ -24,7 +24,9 @@ enum SyntheticKey {
       case .p384: .NamedCurves.secp384r1
       }
     return sequence(
-      sequence(oid(.AlgorithmIdentifier.idEcPublicKey), oid(curve)), tlv(0x03, [0], point))
+      sequence(oid(.AlgorithmIdentifier.idEcPublicKey), oid(curve)),
+      tlv(0x03, [0], point)
+    )
   }
 
   func signature(for message: [UInt8], hash: AppAttestHash = .sha256) -> [UInt8] {
@@ -82,11 +84,14 @@ struct SyntheticCertificate {
 
   static func name(_ value: String) -> [UInt8] {
     sequence(
-      tlv(0x31, sequence(oid(.NameAttributes.commonName), tlv(0x0c, Array(value.utf8)))))
+      tlv(0x31, sequence(oid(.NameAttributes.commonName), tlv(0x0c, Array(value.utf8))))
+    )
   }
 
   static func `extension`(
-    _ id: ASN1ObjectIdentifier, critical: Bool = false, _ value: [UInt8]
+    _ id: ASN1ObjectIdentifier,
+    critical: Bool = false,
+    _ value: [UInt8]
   ) -> [UInt8] {
     sequence(oid(id), critical ? `true` : [], octets(value))
   }
@@ -99,11 +104,20 @@ struct SyntheticCertificate {
     if let keyUsage { extensions += Self.extension(.keyUsage, critical: true, keyUsage) }
     extensions += otherExtensions.flatMap { $0 }
     let body = sequence(
-      version, serialNumber, innerAlgorithm ?? algorithm(hash), self.issuer,
-      sequence(notBefore, notAfter), subject, publicKeyInfo ?? key.publicKeyInfo,
-      tlv(0xa3, sequence(extensions)))
+      version,
+      serialNumber,
+      innerAlgorithm ?? algorithm(hash),
+      self.issuer,
+      sequence(notBefore, notAfter),
+      subject,
+      publicKeyInfo ?? key.publicKeyInfo,
+      tlv(0xa3, sequence(extensions))
+    )
     let signature = editSignature(issuer.signature(for: body, hash: hash))
     return sequence(
-      body, outerAlgorithm ?? algorithm(hash), tlv(0x03, [signaturePadding], signature))
+      body,
+      outerAlgorithm ?? algorithm(hash),
+      tlv(0x03, [signaturePadding], signature)
+    )
   }
 }

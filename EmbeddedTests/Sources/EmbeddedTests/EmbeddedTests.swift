@@ -79,16 +79,22 @@ struct EmbeddedTests {
   }
 
   static func verify(
-    _ object: [UInt8], clientData: [UInt8] = clientData
+    _ object: [UInt8],
+    clientData: [UInt8] = clientData
   ) async throws(InvalidAttestation) -> VerifiedAttestation {
     try await verifier.verifyAttestation(object, keyID: keyID, clientData: clientData, now: now)
   }
 
   static func verify(
-    assertion object: [UInt8], previousCounter: UInt32 = 0
+    assertion object: [UInt8],
+    previousCounter: UInt32 = 0
   ) async throws(InvalidAssertion) -> VerifiedAssertion {
     try await verifier.verifyAssertion(
-      object, publicKey: publicKey, previousCounter: previousCounter, clientData: clientData)
+      object,
+      publicKey: publicKey,
+      previousCounter: previousCounter,
+      clientData: clientData
+    )
   }
 }
 

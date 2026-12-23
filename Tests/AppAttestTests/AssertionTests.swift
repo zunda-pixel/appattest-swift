@@ -4,13 +4,20 @@ import Testing
 
 @Suite struct AssertionTests {
   private func expectFailure(
-    _ device: SyntheticDevice, _ stage: InvalidAssertion.Stage, object: [UInt8]? = nil,
-    publicKey: [UInt8]? = nil, previousCounter: UInt32 = 0, clientData: [UInt8]? = nil
+    _ device: SyntheticDevice,
+    _ stage: InvalidAssertion.Stage,
+    object: [UInt8]? = nil,
+    publicKey: [UInt8]? = nil,
+    previousCounter: UInt32 = 0,
+    clientData: [UInt8]? = nil
   ) async {
     await #expect(throws: InvalidAssertion(stage: stage)) {
       try await device.verifier.verifyAssertion(
-        object ?? device.assertion(counter: 1), publicKey: publicKey ?? device.publicKey,
-        previousCounter: previousCounter, clientData: clientData ?? device.clientData)
+        object ?? device.assertion(counter: 1),
+        publicKey: publicKey ?? device.publicKey,
+        previousCounter: previousCounter,
+        clientData: clientData ?? device.clientData
+      )
     }
   }
 
@@ -19,8 +26,11 @@ import Testing
     var device = SyntheticDevice()
     device.assertionFlags = flags
     let result = try await device.verifier.verifyAssertion(
-      device.assertion(counter: 7), publicKey: device.publicKey, previousCounter: 6,
-      clientData: device.clientData)
+      device.assertion(counter: 7),
+      publicKey: device.publicKey,
+      previousCounter: 6,
+      clientData: device.clientData
+    )
     #expect(result.counter == 7)
     #expect(result.extensions.validationCategory == .development)
     #expect(result.extensions.bundleVersion == "42")
@@ -45,10 +55,15 @@ import Testing
     let data = (CBORItem.text("authenticatorData"), CBORItem.bytes([1]))
     await expectFailure(device, .decode, object: CBORItem.map([signature]))
     await expectFailure(
-      device, .decode,
-      object: CBORItem.map([signature, data, (CBORItem.text("x"), CBORItem.integer(1))]))
+      device,
+      .decode,
+      object: CBORItem.map([signature, data, (CBORItem.text("x"), CBORItem.integer(1))])
+    )
     await expectFailure(
-      device, .decode, object: CBORItem.map([signature, (data.0, CBORItem.text("a"))]))
+      device,
+      .decode,
+      object: CBORItem.map([signature, (data.0, CBORItem.text("a"))])
+    )
     await expectFailure(device, .authenticator, object: CBORItem.map([signature, data]))
   }
 

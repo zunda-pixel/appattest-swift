@@ -10,10 +10,14 @@
   func verifiesThisDevice() async throws {
     let service = DCAppAttestService.shared
     let appIDPrefix = try #require(
-      Bundle.main.infoDictionary?["AppIdentifierPrefix"] as? String)  // Ends with a period.
+      Bundle.main.infoDictionary?["AppIdentifierPrefix"] as? String
+    )  // Ends with a period.
     let bundleID = try #require(Bundle.main.bundleIdentifier)
     let appAttest = AppAttest(
-      appID: appIDPrefix + bundleID, environment: .development, cryptography: SwiftCrypto())
+      appID: appIDPrefix + bundleID,
+      environment: .development,
+      cryptography: SwiftCrypto()
+    )
 
     let clientData = Data(AES.GCM.Nonce())
     let clientDataHash = Data(CryptoKit.SHA256.hash(data: clientData))
@@ -22,12 +26,14 @@
       Array(service.attestKey(keyID, clientDataHash: clientDataHash)),
       keyID: Array(#require(Data(base64Encoded: keyID))),
       clientData: Array(clientData),
-      now: Int64(Date.now.timeIntervalSince1970 * 1000))
+      now: Int64(Date.now.timeIntervalSince1970 * 1000)
+    )
     let assertion = try await appAttest.verifyAssertion(
       Array(service.generateAssertion(keyID, clientDataHash: clientDataHash)),
       publicKey: attestation.publicKey,
       previousCounter: 0,
-      clientData: Array(clientData))
+      clientData: Array(clientData)
+    )
     #expect(assertion.counter > 0)
     #expect(assertion.extensions == attestation.extensions)
   }

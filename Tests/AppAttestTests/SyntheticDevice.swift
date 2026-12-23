@@ -35,13 +35,28 @@ struct SyntheticDevice {
   init(environment: AppAttestEnvironment = .development) {
     self.environment = environment
     root = .init(
-      "Attestation Root", issuer: "Attestation Root", key: .p384(), isAuthority: true, now: now)
+      "Attestation Root",
+      issuer: "Attestation Root",
+      key: .p384(),
+      isAuthority: true,
+      now: now
+    )
     intermediate = .init(
-      "Attestation CA", issuer: "Attestation Root", key: .p384(), isAuthority: true, now: now)
+      "Attestation CA",
+      issuer: "Attestation Root",
+      key: .p384(),
+      isAuthority: true,
+      now: now
+    )
     intermediate.hash = .sha384
     intermediate.basicConstraints = sequence(SyntheticCertificate.true, integer(0))
     leaf = .init(
-      "Attested Key", issuer: "Attestation CA", key: .p256(), isAuthority: false, now: now)
+      "Attested Key",
+      issuer: "Attestation CA",
+      key: .p256(),
+      isAuthority: false,
+      now: now
+    )
     receipt = .init(appID: appID, now: now)
     let point = leaf.key.point
     coseKey = [
@@ -70,9 +85,14 @@ struct SyntheticDevice {
 
   func verifier<C: AppAttestCryptography>(using cryptography: C) -> AppAttest<C> {
     AppAttest(
-      appID: appID, environment: environment, cryptography: cryptography,
+      appID: appID,
+      environment: environment,
+      cryptography: cryptography,
       trustAnchors: TrustAnchors(
-        attestation: root.signed(by: root.key), receipt: receipt.rootDER))
+        attestation: root.signed(by: root.key),
+        receipt: receipt.rootDER
+      )
+    )
   }
 
   private func header(flags: UInt8, counter: [UInt8]) -> [UInt8] {
@@ -103,10 +123,12 @@ struct SyntheticDevice {
               [
                 (CBORItem.text("x5c"), CBORItem.array(certificates.map(CBORItem.bytes))),
                 (CBORItem.text("receipt"), CBORItem.bytes(receipt)),
-              ] + extraStatement)
+              ] + extraStatement
+            )
           ),
           (CBORItem.text("authData"), CBORItem.bytes(authenticatorData)),
-        ] + extra)
+        ] + extra
+      )
     }
   }
 
@@ -115,13 +137,15 @@ struct SyntheticDevice {
     var leaf = leaf
     if let nonce = editNonceExtension(sha256(authenticatorData + sha256(clientData))) {
       leaf.otherExtensions.append(
-        SyntheticCertificate.extension([1, 2, 840, 113635, 100, 8, 2], nonce))
+        SyntheticCertificate.extension([1, 2, 840, 113635, 100, 8, 2], nonce)
+      )
     }
     let leafDER = leaf.signed(by: intermediate.key)
     return Statement(
       certificates: [leafDER, intermediate.signed(by: root.key)],
       receipt: receipt.encoded(leaf: leafDER),
-      authenticatorData: authenticatorData)
+      authenticatorData: authenticatorData
+    )
   }
 
   func assertion(counter: UInt8) -> [UInt8] {

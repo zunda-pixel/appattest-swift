@@ -132,30 +132,41 @@ private let ios27AssertionAuthenticatorData = """
 
   private func verifyChain(at now: Int64) async throws {
     try await CertificateChain(
-      leaf: leaf, intermediate: Certificate(object.intermediate),
+      leaf: leaf,
+      intermediate: Certificate(object.intermediate),
       root: Certificate(TrustAnchors.apple.attestation[...])
     ).verify(at: now, using: cryptography)
   }
 
   private func verifyReceipt(
-    _ receipt: [UInt8]? = nil, appID: String? = nil, publicKey: [UInt8]? = nil, at now: Int64
+    _ receipt: [UInt8]? = nil,
+    appID: String? = nil,
+    publicKey: [UInt8]? = nil,
+    at now: Int64
   ) async throws {
     var stage = InvalidAttestation.Stage.receiptFormat
     try await Receipt(
-      appID: Array((appID ?? self.appID).utf8), publicKey: publicKey ?? leaf.publicKey.point
+      appID: Array((appID ?? self.appID).utf8),
+      publicKey: publicKey ?? leaf.publicKey.point
     ).verify(
-      receipt?[...] ?? object.receipt, root: Certificate(TrustAnchors.apple.receipt[...]),
-      at: now, using: cryptography, stage: &stage)
+      receipt?[...] ?? object.receipt,
+      root: Certificate(TrustAnchors.apple.receipt[...]),
+      at: now,
+      using: cryptography,
+      stage: &stage
+    )
   }
 
   /// SHA-256 of the files at https://www.apple.com/certificateauthority/
   @Test func rootsMatchApplesFiles() {
     #expect(
       hex(sha256(TrustAnchors.apple.attestation))
-        == "1cb9823ba28ba6ad2d33a006941de2ae4f513ef1d4e831b9f7e0fa7b6242c932")
+        == "1cb9823ba28ba6ad2d33a006941de2ae4f513ef1d4e831b9f7e0fa7b6242c932"
+    )
     #expect(
       hex(sha256(TrustAnchors.apple.receipt))
-        == "63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179")
+        == "63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179"
+    )
   }
 
   @Test func verifiesTheChain() async throws {
@@ -227,9 +238,12 @@ private let ios27AssertionAuthenticatorData = """
     var stage = InvalidAttestation.Stage.format
     let actual = await rejection {
       _ = try await verifier.attestation(
-        decode(appleSampleAttestation), keyID: keyID,
-        clientData: Array("example_server_challenge".utf8), now: creationTime,
-        stage: &stage)
+        decode(appleSampleAttestation),
+        keyID: keyID,
+        clientData: Array("example_server_challenge".utf8),
+        now: creationTime,
+        stage: &stage
+      )
     }
     #expect(actual == "validationCategory")
     #expect(stage == .extensions)
@@ -240,15 +254,21 @@ private let ios27AssertionAuthenticatorData = """
     let relyingPartyID = Array(attestation.prefix(32))
     let credential = try AttestedCredential(
       AuthenticatorData(attestation[...], relyingPartyID: relyingPartyID, flags: [0xc0]),
-      environment: .development)
+      environment: .development
+    )
     let attested = try AuthenticatorExtensions(
-      credential.extensionData, environment: .development)
+      credential.extensionData,
+      environment: .development
+    )
     #expect(attested.validationCategory == .development)
     #expect(attested.bundleVersion == "1")
     #expect(sha256(credential.publicKey)[...] == credential.id)
 
     let assertion = try AuthenticatorData(
-      decode(ios27AssertionAuthenticatorData)[...], relyingPartyID: relyingPartyID, flags: [0xc0])
+      decode(ios27AssertionAuthenticatorData)[...],
+      relyingPartyID: relyingPartyID,
+      flags: [0xc0]
+    )
     #expect(assertion.counter == 1)
     let extensions = try AuthenticatorExtensions(assertion.rest, environment: .development)
     #expect(extensions == attested)

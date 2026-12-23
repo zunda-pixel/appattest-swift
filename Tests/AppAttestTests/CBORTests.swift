@@ -10,7 +10,8 @@ import Testing
       ([0x20], -1), ([0x38, 24], -25),
       ([0x1b, 0, 0x1f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff], 9_007_199_254_740_991),
       ([0x3b, 0, 0x1f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe], -9_007_199_254_740_991),
-    ] as [([UInt8], Int64)])
+    ] as [([UInt8], Int64)]
+  )
   func decodesIntegers(_ bytes: [UInt8], _ value: Int64) throws {
     #expect(try CBOR.decode(bytes[...]).integer == value)
   }
@@ -20,7 +21,8 @@ import Testing
       [0xf4], [0xf5], [0xf6], [0xf9, 0x3c, 0x00], [0xfa, 0x3f, 0x80, 0, 0],
       [0xfb, 0x3f, 0xf0, 0, 0, 0, 0, 0, 0], [0x40], [0x60], [0x80], [0xa0],
       [0x63, 0xe3, 0x81, 0x82],
-    ] as [[UInt8]])
+    ] as [[UInt8]]
+  )
   func decodesOtherValues(_ bytes: [UInt8]) throws {
     _ = try CBOR.decode(bytes[...])
   }
@@ -65,7 +67,8 @@ import Testing
       [0xa1, 0x41, 0, 0], [0xa1, 0x80, 0], [0xa1, 0xf5, 0],
       // Data after the value
       [0, 0],
-    ] as [[UInt8]])
+    ] as [[UInt8]]
+  )
   func rejects(_ bytes: [UInt8]) {
     #expect(throws: Rejection.cbor) { try CBOR.decode(bytes[...]) }
   }
@@ -98,7 +101,8 @@ import Testing
       ("20240229000000Z", 1_709_164_800_000), ("20260601000000Z", 1_780_272_000_000),
       ("00000101000000Z", -62_167_219_200_000), ("99991231235959Z", 253_402_300_799_000),
       ("19000301000000Z", -2_203_891_200_000),
-    ] as [(String, Int64)])
+    ] as [(String, Int64)]
+  )
   func readsGeneralizedTime(_ text: String, _ value: Int64) throws {
     #expect(try Timestamp.generalizedTime(Array(text.utf8)[...]) == value)
   }
@@ -106,10 +110,12 @@ import Testing
   @Test func readsCenturyOfUTCTime() throws {
     #expect(
       try Timestamp.utcTime(Array("491231235959Z".utf8)[...])
-        == Timestamp.generalizedTime(Array("20491231235959Z".utf8)[...]))
+        == Timestamp.generalizedTime(Array("20491231235959Z".utf8)[...])
+    )
     #expect(
       try Timestamp.utcTime(Array("500101000000Z".utf8)[...])
-        == Timestamp.generalizedTime(Array("19500101000000Z".utf8)[...]))
+        == Timestamp.generalizedTime(Array("19500101000000Z".utf8)[...])
+    )
   }
 
   @Test(arguments: [

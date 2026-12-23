@@ -33,6 +33,8 @@ jobs:
         swift sdk install "$sdk"
         rm "$sdk"
     - run: swift build --target AppAttest --disable-default-traits --swift-sdk swift-6.4.4-RELEASE_wasm-embedded
+    # Not Embedded Swift, because that needs an unreleased JavaScriptKit. Both traits must work together.
+    - run: swift build --target AppAttest --traits SwiftCrypto,WebCrypto --swift-sdk swift-6.4.4-RELEASE_wasm
     - name: Verify valid and changed input in Wasm
       run: |
         set -- --package-path EmbeddedTests -c release --swift-sdk swift-6.4.4-RELEASE_wasm-embedded

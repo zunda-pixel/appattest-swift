@@ -1,5 +1,5 @@
-/// The cryptographic operations that verification needs. The core library brings no implementation,
-/// so that a Wasm host can supply Web Crypto. Servers can use `AppAttestSwiftCrypto`.
+/// The cryptographic operations that verification needs. The trait `SwiftCrypto`, which is
+/// on by default, adds the implementation `SwiftCrypto`, and `WebCrypto` adds `WebCryptography`.
 public protocol AppAttestCryptography: Sendable {
   func sha256(_ data: [UInt8]) async throws -> [UInt8]
   func sha384(_ data: [UInt8]) async throws -> [UInt8]

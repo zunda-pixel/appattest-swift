@@ -1,4 +1,3 @@
-import AppAttestSwiftCrypto
 import Testing
 
 @testable import AppAttest

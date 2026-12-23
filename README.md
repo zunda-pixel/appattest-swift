@@ -6,8 +6,12 @@
 
 Verifies App Attest attestations, their receipts and assertions on a server.
 
-- `AppAttest` is the verifier. It has no dependency on Foundation or on a cryptography library, and compiles with Embedded Swift for Wasm.
-- `AppAttestSwiftCrypto` supplies the cryptography from swift-crypto, for ordinary servers.
+It runs on ordinary servers and, with Embedded Swift, in Wasm. A package trait selects the cryptography:
+
+| Trait | Cryptography |
+| --- | --- |
+| `SwiftCrypto` (default) | [swift-crypto](https://github.com/apple/swift-crypto) |
+| `WebCrypto` | Web Crypto of a JavaScript host, through [swift-webcrypto](https://github.com/zunda-pixel/swift-webcrypto) |
 
 Verification requires the [authenticator extensions](https://developer.apple.com/documentation/devicecheck/attestation-object-validation-guide) of iOS 27 and later. Older systems do not send them, so their attestations and assertions are rejected.
 
@@ -91,7 +95,6 @@ struct Body: Codable {
 
 ```swift
 import AppAttest
-import AppAttestSwiftCrypto
 import Foundation
 
 @main
@@ -108,8 +111,7 @@ actor App {
   ) async throws {
     let appAttest = AppAttest(
       appID: ProcessInfo.processInfo.environment["APP_ID"]!, // PH3HCZ4AK6.com.example.memo
-      environment: .development,
-      cryptography: SwiftCrypto()
+      environment: .development
     )
 
     let body = try JSONDecoder().decode(Body.self, from: bodyData)
@@ -185,49 +187,17 @@ The purposes in a critical extended key usage extension are not evaluated. The r
 
 ## 5. Embedded Swift and Wasm
 
-Turn off the default traits, so that SwiftPM does not fetch swift-crypto:
+Select Web Crypto instead of the default. SwiftPM then does not fetch swift-crypto:
 
 ```swift
-.package(url: "https://github.com/zunda-pixel/appattest-swift", revision: "...", traits: [])
+.package(url: "https://github.com/zunda-pixel/appattest-swift", revision: "...", traits: ["WebCrypto"])
 ```
 
 The package pins a [fork of swift-asn1](https://github.com/zunda-pixel/swift-asn1/tree/embedded) by revision, because no release of swift-asn1 compiles with Embedded Swift. SwiftPM therefore accepts this package only by revision or branch, not by version.
 
-Implement `AppAttestCryptography` with the cryptography of the host. The following uses [swift-webcrypto](https://github.com/zunda-pixel/swift-webcrypto) 0.2.0 or later. For Embedded Swift, it also needs JavaScriptKit from its `main` branch, because the latest release, 0.65.0, leaves out `JSThrowingFunction` there.
+Embedded Swift also needs JavaScriptKit from its `main` branch, because the latest release, 0.65.0, leaves out `JSThrowingFunction` there. Add that dependency to your own package.
 
-```swift
-import AppAttest
-import WebCrypto
-
-struct HostCryptography: AppAttestCryptography {
-  func sha256(_ data: [UInt8]) async throws -> [UInt8] {
-    try await SHA256.hash(data)
-  }
-
-  func sha384(_ data: [UInt8]) async throws -> [UInt8] {
-    try await SHA384.hash(data)
-  }
-
-  func isValidSignature(
-    _ signature: [UInt8],
-    for message: [UInt8],
-    publicKey: [UInt8],
-    curve: AppAttestCurve,
-    hash: AppAttestHash
-  ) async throws -> Bool {
-    switch (curve, hash) {
-    case (.p256, .sha256):
-      try await ECDSA<P256, SHA256>.PublicKey(x963: publicKey).isValid(signature, for: message)
-    case (.p256, .sha384):
-      try await ECDSA<P256, SHA384>.PublicKey(x963: publicKey).isValid(signature, for: message)
-    case (.p384, .sha256):
-      try await ECDSA<P384, SHA256>.PublicKey(x963: publicKey).isValid(signature, for: message)
-    case (.p384, .sha384):
-      try await ECDSA<P384, SHA384>.PublicKey(x963: publicKey).isValid(signature, for: message)
-    }
-  }
-}
-```
+For other cryptography, pass `traits: []` and your own `AppAttestCryptography` to `AppAttest(appID:environment:cryptography:)`. If another package in the same build turns on the second trait, `AppAttest(appID:environment:)` is ambiguous. Then write `AppAttest<WebCryptography>` or `AppAttest<SwiftCrypto>`.
 
 `EmbeddedTests` is a program that verifies valid and changed input in Wasm:
 

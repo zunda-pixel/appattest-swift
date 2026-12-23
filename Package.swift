@@ -14,11 +14,11 @@ let package = Package(
     .iOS(.v26),
   ],
   products: [
-    .library(name: "AppAttest", targets: ["AppAttest"]),
-    .library(name: "AppAttestSwiftCrypto", targets: ["AppAttestSwiftCrypto"]),
+    .library(name: "AppAttest", targets: ["AppAttest"])
   ],
   traits: [
-    .trait(name: "SwiftCrypto", description: "Builds AppAttestSwiftCrypto."),
+    .trait(name: "SwiftCrypto", description: "Verifies with swift-crypto."),
+    .trait(name: "WebCrypto", description: "Verifies with Web Crypto of a JavaScript host."),
     .default(enabledTraits: ["SwiftCrypto"]),
   ],
   dependencies: [
@@ -28,21 +28,17 @@ let package = Package(
       revision: "c0e01cbbbec1eaa5266e9e1f846c3cd0d73e4270"
     ),
     .package(url: "https://github.com/apple/swift-crypto.git", "4.5.0"..<"6.0.0"),
+    .package(url: "https://github.com/zunda-pixel/swift-webcrypto.git", from: "0.2.0"),
   ],
   targets: [
     .target(
       name: "AppAttest",
       dependencies: [
-        .product(name: "SwiftASN1", package: "swift-asn1")
-      ],
-      swiftSettings: settings
-    ),
-    .target(
-      name: "AppAttestSwiftCrypto",
-      dependencies: [
-        "AppAttest",
+        .product(name: "SwiftASN1", package: "swift-asn1"),
         .product(
           name: "Crypto", package: "swift-crypto", condition: .when(traits: ["SwiftCrypto"])),
+        .product(
+          name: "WebCrypto", package: "swift-webcrypto", condition: .when(traits: ["WebCrypto"])),
       ],
       swiftSettings: settings
     ),
@@ -50,7 +46,6 @@ let package = Package(
       name: "AppAttestTests",
       dependencies: [
         "AppAttest",
-        "AppAttestSwiftCrypto",
         .product(name: "SwiftASN1", package: "swift-asn1"),
         .product(
           name: "Crypto", package: "swift-crypto", condition: .when(traits: ["SwiftCrypto"])),

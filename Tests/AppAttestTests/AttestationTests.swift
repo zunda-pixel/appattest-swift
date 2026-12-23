@@ -1,4 +1,3 @@
-import AppAttestSwiftCrypto
 import SwiftASN1
 import Testing
 

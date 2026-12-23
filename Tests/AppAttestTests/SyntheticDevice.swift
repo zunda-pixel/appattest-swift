@@ -1,4 +1,3 @@
-import AppAttestSwiftCrypto
 import Crypto
 
 @_spi(Testing) @testable import AppAttest

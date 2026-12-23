@@ -1,6 +1,5 @@
 #if canImport(DeviceCheck)
   import AppAttest
-  import AppAttestSwiftCrypto
   import CryptoKit
   import DeviceCheck
   import Foundation

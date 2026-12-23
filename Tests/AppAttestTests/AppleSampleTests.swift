@@ -1,4 +1,3 @@
-import AppAttestSwiftCrypto
 import Foundation
 import Testing
 

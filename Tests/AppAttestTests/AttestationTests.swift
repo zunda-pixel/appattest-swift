@@ -21,7 +21,7 @@ struct RejectedDevice: CustomTestStringConvertible, Sendable {
 private func attest(_ device: SyntheticDevice, _ object: [UInt8]? = nil) async throws
   -> VerifiedAttestation
 {
-  try await device.verifier.attestation(
+  try await device.verifier.verifyAttestation(
     object ?? device.statement().encoded, keyID: device.keyID, clientData: device.clientData,
     now: SyntheticDevice.now)
 }
@@ -33,12 +33,13 @@ private func expectRejection(
   let object = object ?? device.statement().encoded
   let keyID = keyID ?? device.keyID
   let clientData = clientData ?? device.clientData
+  var stage = InvalidAttestation.Stage.format
   let actual = await rejection {
     _ = try await device.verifier.attestation(
-      object, keyID: keyID, clientData: clientData, now: now)
+      object, keyID: keyID, clientData: clientData, now: now, stage: &stage)
   }
   #expect(actual == reason)
-  await #expect(throws: InvalidAttestation.self) {
+  await #expect(throws: InvalidAttestation(stage: stage)) {
     try await device.verifier.verifyAttestation(
       object, keyID: keyID, clientData: clientData, now: now)
   }
@@ -74,9 +75,11 @@ private func expectRejection(
     for (verifier, reason) in [
       (SyntheticDevice().verifier, "certificateSignature"), (apple, "certificateIssuer"),
     ] {
+      var stage = InvalidAttestation.Stage.format
       let actual = await rejection {
         _ = try await verifier.attestation(
-          object, keyID: device.keyID, clientData: device.clientData, now: SyntheticDevice.now)
+          object, keyID: device.keyID, clientData: device.clientData, now: SyntheticDevice.now,
+          stage: &stage)
       }
       #expect(actual == reason)
     }
@@ -190,6 +193,39 @@ private func expectRejection(
     await expectRejection(device, "validationCategory")
   }
 
+  @Test(arguments: [
+    RejectedDevice("other flags", "authenticator") { $0.attestationFlags = 0 },
+    RejectedDevice("no extensions", "extensions") { $0.extensions = [] },
+    RejectedDevice("other category", "extensions") {
+      $0.extensions = SyntheticDevice.extensions(category: 4)
+    },
+    RejectedDevice("expired certificate", "certificate") {
+      $0.leaf.notAfter = utcTime($0.now - 1000)
+    },
+    RejectedDevice("other credential", "public_key") {
+      $0.credentialID = [UInt8](repeating: 0, count: 32)
+    },
+    RejectedDevice("no nonce", "nonce") { $0.editNonceExtension = { _ in nil } },
+    RejectedDevice("other CMS type", "receipt_format") {
+      $0.receipt.contentInfoType = [1, 2, 3]
+    },
+    RejectedDevice("no receipt signer", "receipt_certificate") { $0.receipt.omitsSigner = true },
+    RejectedDevice("changed receipt", "receipt_signature") {
+      $0.receipt.tamperContent = { changedLast($0) }
+    },
+    RejectedDevice("old receipt", "receipt_content") {
+      $0.receipt.attributes[2].value = receiptTime($0.now - 300_001)
+    },
+  ])
+  func reportsTheStage(_ test: RejectedDevice) async {
+    var device = SyntheticDevice()
+    test.edit(&device)
+    await #expect(throws: InvalidAttestation(stage: .init(rawValue: test.reason)!)) {
+      try await attest(device)
+    }
+    await #expect(throws: InvalidAttestation(stage: .format)) { try await attest(device, []) }
+  }
+
   @Test func rejectsShortAuthenticatorData() async {
     let device = SyntheticDevice()
     var statement = device.statement()
@@ -242,6 +278,31 @@ private func expectRejection(
     device.leaf.basicConstraints = nil
     device.leaf.otherExtensions = [Self.anyExtension]
     _ = try await attest(device)
+  }
+
+  @Test(
+    arguments: [
+      \SyntheticDevice.leaf, \.intermediate, \.receipt.signer, \.receipt.intermediate,
+    ] as [WritableKeyPath<SyntheticDevice, SyntheticCertificate> & Sendable])
+  func acceptsCriticalKeyUsageAndPolicies(
+    _ certificate: WritableKeyPath<SyntheticDevice, SyntheticCertificate> & Sendable
+  ) async throws {
+    var device = SyntheticDevice()
+    device[keyPath: certificate].otherExtensions += [
+      CriticalExtension.keyUsage([oid([1, 2, 840, 113635, 100, 4, 24]), oid([1, 2, 3])]),
+      CriticalExtension.policies([
+        sequence(oid([2, 5, 29, 32, 0])),
+        sequence(
+          oid([1, 2, 840, 113635, 100, 5, 1]),
+          sequence(
+            sequence(oid([1, 3, 6, 1, 5, 5, 7, 2, 2]), sequence()),
+            sequence(oid([1, 3, 6, 1, 5, 5, 7, 2, 1]), tlv(0x16, Array("https:".utf8))))),
+      ]),
+    ]
+    _ = try await attest(device)
+    device[keyPath: certificate].otherExtensions.append(
+      SyntheticCertificate.extension([1, 2, 3], critical: true, [0x05, 0x00]))
+    await #expect(throws: InvalidAttestation.self) { try await attest(device) }
   }
 
   @Test func acceptsTheValidityBounds() async throws {
@@ -343,6 +404,37 @@ private func expectRejection(
     RejectedDevice("unknown critical extension on the intermediate", "certificateExtensions") {
       $0.intermediate.otherExtensions = [
         SyntheticCertificate.extension([1, 2, 3], critical: true, [0x05, 0x00])
+      ]
+    },
+    RejectedDevice("empty critical extended key usage", "ASN1Error") {
+      $0.leaf.otherExtensions = [CriticalExtension.keyUsage([])]
+    },
+    RejectedDevice("critical extended key usage of another type", "ASN1Error") {
+      $0.leaf.otherExtensions = [CriticalExtension.keyUsage([integer(1)])]
+    },
+    RejectedDevice("empty critical policies", "ASN1Error") {
+      $0.leaf.otherExtensions = [CriticalExtension.policies([])]
+    },
+    RejectedDevice("critical policy without an ID", "ASN1Error") {
+      $0.leaf.otherExtensions = [CriticalExtension.policies([sequence()])]
+    },
+    RejectedDevice("critical policy with empty qualifiers", "ASN1Error") {
+      $0.leaf.otherExtensions = [
+        CriticalExtension.policies([sequence(oid([1, 2, 3]), sequence())])
+      ]
+    },
+    RejectedDevice("critical policy with an unknown qualifier", "certificateExtensions") {
+      $0.leaf.otherExtensions = [
+        CriticalExtension.policies([
+          sequence(oid([1, 2, 3]), sequence(sequence(oid([1, 2, 4]), integer(1))))
+        ])
+      ]
+    },
+    RejectedDevice("critical policy qualifier without a value", "ASN1Error") {
+      $0.leaf.otherExtensions = [
+        CriticalExtension.policies([
+          sequence(oid([1, 2, 3]), sequence(sequence(oid([1, 3, 6, 1, 5, 5, 7, 2, 1]))))
+        ])
       ]
     },
     RejectedDevice("duplicate extension", "certificateExtensions") {
@@ -456,6 +548,41 @@ private func expectRejection(
       object: statement.encoded)
   }
 
+  /// Every signature and name is right here, so only the length of the chain is wrong.
+  @Test func rejectsLeafBelowTheRoot() async {
+    var device = SyntheticDevice()
+    let root = device.root.signed(by: device.root.key)
+    let intermediate = device.intermediate.signed(by: device.root.key)
+    device.leaf.issuer = device.root.subject
+    device.intermediate.key = device.root.key  // Signs the leaf.
+    var statement = device.statement()
+    let leaf = statement.certificates[0]
+    for (certificates, reason) in [
+      ([leaf], "attestationFormat"),
+      ([leaf, root], "certificateIssuer"),
+      ([leaf, intermediate], "certificateIssuer"),
+      ([leaf, intermediate, root], "attestationFormat"),
+    ] {
+      statement.certificates = certificates
+      await expectRejection(device, reason, object: statement.encoded)
+    }
+  }
+
+  /// Another certificate of the root, with the same name.
+  @Test func rejectsSelfIssuedIntermediate() async {
+    var device = SyntheticDevice()
+    device.intermediate.subject = device.root.subject
+    device.leaf.issuer = device.root.subject
+    await expectRejection(device, "certificateIssuer")
+  }
+
+  @Test func rejectsTheRootAfterAValidChain() async {
+    let device = SyntheticDevice()
+    var statement = device.statement()
+    statement.certificates.append(device.root.signed(by: device.root.key))
+    await expectRejection(device, "attestationFormat", object: statement.encoded)
+  }
+
   @Test func rejectsCertificateFromAnUnknownKey() async {
     let device = SyntheticDevice()
     var statement = device.statement()
@@ -481,6 +608,17 @@ private func expectRejection(
   }
 }
 
+enum CriticalExtension {
+  static func keyUsage(_ purposes: [[UInt8]]) -> [UInt8] {
+    SyntheticCertificate.extension(
+      .extendedKeyUsage, critical: true, sequence(purposes.flatMap { $0 }))
+  }
+  static func policies(_ policies: [[UInt8]]) -> [UInt8] {
+    SyntheticCertificate.extension(
+      .certificatePolicies, critical: true, sequence(policies.flatMap { $0 }))
+  }
+}
+
 func changedLast(_ bytes: [UInt8]) -> [UInt8] {
   var bytes = bytes
   bytes[bytes.count - 1] ^= 1
@@ -493,14 +631,79 @@ func changedLast(_ bytes: [UInt8]) -> [UInt8] {
   private static let keyIdentifier = SyntheticCertificate.extension(
     .subjectKeyIdentifier, octets(SyntheticReceipt.keyIdentifier))
 
-  @Test(arguments: [SyntheticReceipt.Encoding.apple, .der], [false, true])
-  func acceptsBothForms(_ encoding: SyntheticReceipt.Encoding, hasAttributes: Bool) async throws {
+  @Test(arguments: SyntheticReceipt.Encoding.allCases, [false, true])
+  func acceptsEveryForm(_ encoding: SyntheticReceipt.Encoding, hasAttributes: Bool) async throws {
     var device = SyntheticDevice()
     device.receipt.encoding = encoding
     if hasAttributes { device.receipt.signedAttributes = SyntheticReceipt.standardAttributes }
     device.receipt.unsignedAttributes = tlv(
       0xa1, SyntheticReceipt.attribute([1, 2, 3], [0x05, 0x00]))
     _ = try await attest(device)
+  }
+
+  @Test(arguments: [AppAttestHash.sha256, .sha384], [false, true])
+  func acceptsEveryAlgorithm(_ hash: AppAttestHash, hasAttributes: Bool) async throws {
+    for key in [SyntheticKey.p256(), .p384()] {
+      var device = SyntheticDevice()
+      device.receipt.signer.key = key
+      device.receipt.hash = hash
+      if hasAttributes { device.receipt.signedAttributes = SyntheticReceipt.standardAttributes }
+      _ = try await attest(device)
+      device.receipt.tamperContent = { changedLast($0) }
+      await expectRejection(device, hasAttributes ? "signedAttributes" : "receiptSignature")
+    }
+  }
+
+  /// A CA with a renewed certificate, or a cross-signed one, has several with the same name.
+  @Test(arguments: [0, 1, 2]) func triesEveryIssuer(_ position: Int) async throws {
+    var device = SyntheticDevice()
+    let valid = device.receipt.intermediate.signed(by: device.receipt.root.key)
+    var otherKey = device.receipt.intermediate
+    otherKey.key = .p256()
+    var expired = device.receipt.intermediate
+    expired.notAfter = utcTime(device.now - 1000)
+    let root = device.receipt.root.key
+    var certificates = [
+      device.receipt.intermediate.signed(by: .p384()), otherKey.signed(by: root),
+      expired.signed(by: root),
+    ]
+    device.receipt.omitsIntermediate = true
+    device.receipt.extraCertificates = certificates
+    await expectRejection(device, "certificateValidity")
+    certificates[position] = valid
+    device.receipt.extraCertificates = certificates
+    _ = try await attest(device)
+    // One more than the limit, although one of them fits.
+    device.receipt.extraCertificates += [certificates[0], certificates[1]]
+    await expectRejection(device, "signerCertificate")
+  }
+
+  @Test func ignoresCertificatesItCannotRead() async throws {
+    var device = SyntheticDevice()
+    var other = device.receipt.signer
+    other.serialNumber = integer(7)
+    other.publicKeyInfo = sequence(
+      sequence(oid([1, 2, 840, 113549, 1, 1, 1]), [0x05, 0x00]), tlv(0x03, [0, 1]))
+    var malformedIdentifier = device.receipt.signer
+    malformedIdentifier.serialNumber = integer(8)
+    malformedIdentifier.otherExtensions = [
+      SyntheticCertificate.extension(.subjectKeyIdentifier, [1])
+    ]
+    let unread = [
+      other.signed(by: .p256()), malformedIdentifier.signed(by: .p256()),
+      indefinite(0x30, integer(1)), tlv(0xa1, integer(1)), sequence(),
+    ]
+    device.receipt.signer.otherExtensions.append(Self.keyIdentifier)
+    device.receipt.extraCertificates = unread
+    _ = try await attest(device)
+    device.receipt.signerIdentifier = tlv(0x80, SyntheticReceipt.keyIdentifier)
+    _ = try await attest(device)
+
+    // The signer, the intermediate and the root make 16.
+    device.receipt.extraCertificates = Array(repeating: sequence(), count: 13)
+    _ = try await attest(device)
+    device.receipt.extraCertificates.append(sequence())
+    await expectRejection(device, "signedData")
   }
 
   @Test func acceptsSubjectKeyIdentifier() async throws {
@@ -521,7 +724,7 @@ func changedLast(_ bytes: [UInt8]) -> [UInt8] {
   @Test func acceptsDigestAlgorithmWithoutParameters() async throws {
     var device = SyntheticDevice()
     let algorithm = sequence(oid([2, 16, 840, 1, 101, 3, 4, 2, 1]))
-    device.receipt.digestAlgorithms = tlv(0x31, algorithm)
+    device.receipt.digestAlgorithms = [algorithm]
     device.receipt.signerDigestAlgorithm = algorithm
     _ = try await attest(device)
   }
@@ -536,28 +739,53 @@ func changedLast(_ bytes: [UInt8]) -> [UInt8] {
     },
     RejectedDevice("no signer", "ASN1Error") { $0.receipt.signerCount = 0 },
     RejectedDevice("two signers", "ASN1Error") { $0.receipt.signerCount = 2 },
-    RejectedDevice("other digest algorithm", "signedData") {
-      $0.receipt.digestAlgorithms = tlv(0x31, SyntheticReceipt.sha384)
+    RejectedDevice("SHA-512", "signedData") {
+      let sha512 = sequence(oid([2, 16, 840, 1, 101, 3, 4, 2, 3]))
+      $0.receipt.digestAlgorithms = [sha512]
+      $0.receipt.signerDigestAlgorithm = sha512
     },
-    RejectedDevice("no digest algorithm", "ASN1Error") {
-      $0.receipt.digestAlgorithms = tlv(0x31)
-    },
+    RejectedDevice("no digest algorithm", "ASN1Error") { $0.receipt.digestAlgorithms = [] },
     RejectedDevice("two digest algorithms", "ASN1Error") {
-      $0.receipt.digestAlgorithms = tlv(0x31, SyntheticReceipt.sha256, SyntheticReceipt.sha384)
+      $0.receipt.digestAlgorithms = [SyntheticReceipt.sha256, SyntheticReceipt.sha384]
     },
-    RejectedDevice("other digest algorithm of the signer", "signedData") {
+    RejectedDevice("digest algorithm that the signer does not use", "signedData") {
+      $0.receipt.digestAlgorithms = [SyntheticReceipt.sha384]
+    },
+    RejectedDevice("SHA-384 digest with a SHA-256 signature", "signedData") {
+      $0.receipt.digestAlgorithms = [SyntheticReceipt.sha384]
       $0.receipt.signerDigestAlgorithm = SyntheticReceipt.sha384
     },
-    RejectedDevice("other signature algorithm", "signedData") {
-      $0.receipt.signatureAlgorithm = algorithm(.sha384)
+    RejectedDevice("SHA-256 digest with a SHA-384 signature", "signedData") {
+      $0.receipt.hash = .sha384
+      $0.receipt.digestAlgorithms = [SyntheticReceipt.sha256]
+      $0.receipt.signerDigestAlgorithm = SyntheticReceipt.sha256
+    },
+    RejectedDevice("SHA-256 declared for a SHA-384 signature", "receiptSignature") {
+      $0.receipt.hash = .sha384
+      $0.receipt.digestAlgorithms = [SyntheticReceipt.sha256]
+      $0.receipt.signerDigestAlgorithm = SyntheticReceipt.sha256
+      $0.receipt.signatureAlgorithm = algorithm(.sha256)
+    },
+    RejectedDevice("signature algorithm with parameters", "ASN1Error") {
+      $0.receipt.signatureAlgorithm = sequence(oid(.ecdsaWithSHA256), [0x05, 0x00])
+    },
+    RejectedDevice("ECDSA signature in BER", "ASN1Error") {
+      $0.receipt.editSignature = { indefinite(0x30, Array($0.dropFirst(2))) }
+    },
+    RejectedDevice("signed attributes in BER", "ASN1Error") {
+      $0.receipt.signedAttributes = SyntheticReceipt.standardAttributes
+      $0.receipt.tamperAttributes = { indefinite(0xa0, Array($0.dropFirst(2))) }
+    },
+    RejectedDevice("signer certificate in BER", "signerCertificate") {
+      let signer = $0.receipt.signer.signed(by: $0.receipt.intermediate.key)
+      $0.receipt.omitsSigner = true
+      $0.receipt.extraCertificates = [indefinite(0x30, Array(signer.dropFirst(4)))]
+    },
+    RejectedDevice("signer certificate with an RSA key", "signerCertificate") {
+      $0.receipt.signer.publicKeyInfo = sequence(
+        sequence(oid([1, 2, 840, 113549, 1, 1, 1]), [0x05, 0x00]), tlv(0x03, [0, 1]))
     },
     RejectedDevice("revocation lists", "ASN1Error") { $0.receipt.revocationLists = tlv(0xa1) },
-    RejectedDevice("signer in BER", "ASN1Error") {
-      $0.receipt.signatureAlgorithm = indefinite(0x30, oid(.ecdsaWithSHA256))
-    },
-    RejectedDevice("certificate in BER", "ASN1Error") {
-      $0.receipt.extraCertificates = [indefinite(0x30, integer(1))]
-    },
 
     // Signer
     RejectedDevice("signer not included", "signerCertificate") { $0.receipt.omitsSigner = true },
@@ -583,11 +811,19 @@ func changedLast(_ bytes: [UInt8]) -> [UInt8] {
     RejectedDevice("intermediate not included", "signerCertificate") {
       $0.receipt.omitsIntermediate = true
     },
-    RejectedDevice("ambiguous intermediate", "signerCertificate") {
-      $0.receipt.extraCertificates = [$0.receipt.intermediate.signed(by: .p384())]
-    },
-    RejectedDevice("signer below the root", "certificateSignature") {
+    RejectedDevice("signer below the root", "certificateIssuer") {
       $0.receipt.signer.issuer = $0.receipt.root.subject
+      $0.receipt.signerIsBelowRoot = true
+    },
+    RejectedDevice("signer below the root without an intermediate", "certificateIssuer") {
+      $0.receipt.signer.issuer = $0.receipt.root.subject
+      $0.receipt.signerIsBelowRoot = true
+      $0.receipt.omitsIntermediate = true
+    },
+    RejectedDevice("self-issued intermediate", "certificateIssuer") {
+      $0.receipt.intermediate.subject = $0.receipt.root.subject
+      $0.receipt.signer.issuer = $0.receipt.root.subject
+      $0.receipt.omitsRoot = true
     },
     RejectedDevice("expired signer", "certificateValidity") {
       $0.receipt.signer.notAfter = utcTime($0.now - 1000)
@@ -731,7 +967,7 @@ func changedLast(_ bytes: [UInt8]) -> [UInt8] {
     },
   ])
   func rejects(_ test: RejectedDevice) async {
-    for encoding in [SyntheticReceipt.Encoding.apple, .der] {
+    for encoding in SyntheticReceipt.Encoding.allCases {
       var device = SyntheticDevice()
       device.receipt.encoding = encoding
       test.edit(&device)

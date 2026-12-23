@@ -12,19 +12,47 @@ struct Receipt {
     _ receipt: ArraySlice<UInt8>,
     root: Certificate,
     at now: Int64,
-    using cryptography: some AppAttestCryptography
+    using cryptography: some AppAttestCryptography,
+    stage: inout InvalidAttestation.Stage
   ) async throws {
+    stage = .receiptFormat
     try require(!receipt.isEmpty && receipt.count <= 65536, .size)
     let signedData = try SignedData(receipt)
+
+    stage = .receiptCertificate
     let signer = try signedData.signerCertificate()
     // Apple Root CA G3 issues certificates for many purposes. This extension marks the one for
     // receipts.
     try require(signer.extensions[.appAttestReceiptSigning] != nil, .receiptIssuer)
-    try await CertificateChain(
-      leaf: signer, intermediate: signedData.issuer(of: signer), root: root
-    ).verify(at: now, using: cryptography)
+    try await Self.verifyChain(
+      from: signer, through: signedData.possibleIssuers(of: signer), to: root, at: now,
+      using: cryptography)
+
+    stage = .receiptSignature
     try await Self.verifySignature(signedData, by: signer.publicKey, using: cryptography)
+
+    stage = .receiptContent
     try verifyAttributes(signedData.content, at: now)
+  }
+
+  /// Succeeds if one of the intermediates completes the chain.
+  private static func verifyChain(
+    from signer: Certificate,
+    through intermediates: [Certificate],
+    to root: Certificate,
+    at now: Int64,
+    using cryptography: some AppAttestCryptography
+  ) async throws {
+    var rejection: any Error = Rejection.signerCertificate
+    for intermediate in intermediates {
+      do {
+        return try await CertificateChain(leaf: signer, intermediate: intermediate, root: root)
+          .verify(at: now, using: cryptography)
+      } catch {
+        rejection = error
+      }
+    }
+    throw rejection
   }
 
   private static func verifySignature(
@@ -33,13 +61,18 @@ struct Receipt {
     using cryptography: some AppAttestCryptography
   ) async throws {
     let content = Array(signedData.content)
+    let hash = signedData.signer.hash
     var signedBytes = content
     // RFC 5652 lets a signer of plain data leave out the signed attributes, and Apple does. The
     // signature then covers the content. A receipt and signed attributes cannot be mistaken for
     // each other, because their first elements have different types.
     if let attributes = signedData.signer.signedAttributes {
-      try await require(
-        cryptography.sha256(content).elementsEqual(attributes.messageDigest), .signedAttributes)
+      let digest =
+        switch hash {
+        case .sha256: try await cryptography.sha256(content)
+        case .sha384: try await cryptography.sha384(content)
+        }
+      try require(digest.elementsEqual(attributes.messageDigest), .signedAttributes)
       signedBytes = attributes.signedBytes
     }
     try await require(
@@ -48,7 +81,7 @@ struct Receipt {
         for: signedBytes,
         publicKey: key.point,
         curve: key.curve,
-        hash: .sha256
+        hash: hash
       ),
       .receiptSignature
     )

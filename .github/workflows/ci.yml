@@ -2,12 +2,17 @@ name: CI
 
 on: pull_request
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
-    container: swift:latest
+    container: swift:6.4.4@sha256:59c13ac6d7906b5e6ce9a8c2173c561ff8e21b9a0da3273a4953d880b3c89b1e
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
     - run: swift build
     - run: swift test
   embedded:
@@ -16,6 +21,8 @@ jobs:
     container: swift:6.4.4@sha256:59c13ac6d7906b5e6ce9a8c2173c561ff8e21b9a0da3273a4953d880b3c89b1e
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
     - name: Install the Wasm SDK
       run: |
         apt-get update
@@ -26,9 +33,16 @@ jobs:
         swift sdk install "$sdk"
         rm "$sdk"
     - run: swift build --target AppAttest --disable-default-traits --swift-sdk swift-6.4.4-RELEASE_wasm-embedded
+    - name: Verify valid and changed input in Wasm
+      run: |
+        set -- --package-path EmbeddedTests -c release --swift-sdk swift-6.4.4-RELEASE_wasm-embedded
+        swift build "$@"
+        wasmkit run "$(swift build "$@" --show-bin-path)/EmbeddedTests.wasm"
   lint:
     runs-on: ubuntu-24.04-arm
-    container: swift:latest
+    container: swift:6.4.4@sha256:59c13ac6d7906b5e6ce9a8c2173c561ff8e21b9a0da3273a4953d880b3c89b1e
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: swift format lint -r -p -s .

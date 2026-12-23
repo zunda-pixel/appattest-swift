@@ -4,7 +4,8 @@ import SwiftASN1
 @testable import AppAttest
 
 struct SyntheticReceipt {
-  enum Encoding { case apple, der }
+  /// `ber` also writes the digest algorithms and the signer with indefinite lengths.
+  enum Encoding: CaseIterable { case apple, der, ber }
 
   var root: SyntheticCertificate
   var intermediate: SyntheticCertificate
@@ -16,16 +17,19 @@ struct SyntheticReceipt {
   var extraCertificates: [[UInt8]] = []
   var omitsSigner = false
   var omitsIntermediate = false
+  var signerIsBelowRoot = false
   /// Apple includes the root, although the library uses its own copy.
   var omitsRoot = false
 
   var contentInfoType: ASN1ObjectIdentifier = [1, 2, 840, 113549, 1, 7, 2]
   var contentType: ASN1ObjectIdentifier = [1, 2, 840, 113549, 1, 7, 1]
-  var digestAlgorithms = tlv(0x31, sha256)
+  /// The digest and signature algorithm that the receipt declares and uses.
+  var hash = AppAttestHash.sha256
+  var digestAlgorithms: [[UInt8]]?
   var revocationLists: [UInt8] = []
-  var signerDigestAlgorithm = sha256
+  var signerDigestAlgorithm: [UInt8]?
   var signerIdentifier: [UInt8]?
-  var signatureAlgorithm = algorithm(.sha256)
+  var signatureAlgorithm: [UInt8]?
   /// Builds the signed attributes from the digest of the content.
   var signedAttributes: (([UInt8]) -> [[UInt8]])?
   var sortsSignedAttributes = true
@@ -38,6 +42,7 @@ struct SyntheticReceipt {
 
   static let sha256 = sequence(oid([2, 16, 840, 1, 101, 3, 4, 2, 1]), [0x05, 0x00])
   static let sha384 = sequence(oid([2, 16, 840, 1, 101, 3, 4, 2, 2]), [0x05, 0x00])
+  static func digest(_ hash: AppAttestHash) -> [UInt8] { hash == .sha256 ? sha256 : sha384 }
   static let signerExtension = SyntheticCertificate.extension(
     [1, 2, 840, 113635, 100, 12, 15], [0x05, 0x00])
   static let keyIdentifier: [UInt8] = Array(1...20)
@@ -83,12 +88,13 @@ struct SyntheticReceipt {
         attributes.flatMap { sequence(integer($0.type), integer($0.version), octets($0.value)) }))
 
     let certificates =
-      (omitsSigner ? [] : signer.signed(by: intermediate.key))
+      (omitsSigner ? [] : signer.signed(by: signerIsBelowRoot ? root.key : intermediate.key))
       + (omitsIntermediate ? [] : intermediate.signed(by: root.key))
       + (omitsRoot ? [] : rootDER) + extraCertificates.flatMap { $0 }
 
-    let signerInfo = signerInfo(payload)
-    let signers = tlv(0x31, Array(repeating: signerInfo, count: signerCount).flatMap { $0 })
+    let digestAlgorithms = container(0x31, (digestAlgorithms ?? [Self.digest(hash)]))
+    let signers = container(
+      0x31, Array(repeating: signerInfo(payload), count: signerCount))
     let content = tamperContent(payload)
     switch encoding {
     case .der:
@@ -100,7 +106,7 @@ struct SyntheticReceipt {
             integer(1), digestAlgorithms,
             sequence(oid(contentType), tlv(0xa0, octets(content))),
             tlv(0xa0, certificates), revocationLists, signers)))
-    case .apple:
+    case .apple, .ber:
       let half = content.count / 2
       return indefinite(
         0x30, oid(contentInfoType),
@@ -118,17 +124,30 @@ struct SyntheticReceipt {
     }
   }
 
+  private func container(_ tag: UInt8, _ parts: [[UInt8]]) -> [UInt8] {
+    let content = parts.flatMap { $0 }
+    return encoding == .ber ? indefinite(tag, content) : tlv(tag, content)
+  }
+
   private func signerInfo(_ payload: [UInt8]) -> [UInt8] {
     var signedBytes = payload
     var attributes: [UInt8] = []
     if let signedAttributes {
-      let elements = signedAttributes(Array(SHA256.hash(data: payload)))
+      let elements = signedAttributes(
+        hash == .sha256
+          ? Array(SHA256.hash(data: payload)) : Array(SHA384.hash(data: payload)))
       signedBytes = sortsSignedAttributes ? setOf(elements) : tlv(0x31, elements.flatMap { $0 })
       attributes = tamperAttributes([0xa0] + signedBytes.dropFirst())
     }
-    return sequence(
-      integer(1), signerIdentifier ?? sequence(signer.issuer, signer.serialNumber),
-      signerDigestAlgorithm, attributes, signatureAlgorithm,
-      octets(editSignature(signer.key.signature(for: signedBytes))), unsignedAttributes)
+    return container(
+      0x30,
+      [
+        integer(1), signerIdentifier ?? container(0x30, [signer.issuer, signer.serialNumber]),
+        signerDigestAlgorithm ?? Self.digest(hash), attributes,
+        signatureAlgorithm
+          ?? container(0x30, [oid(hash == .sha256 ? .ecdsaWithSHA256 : .ecdsaWithSHA384)]),
+        octets(editSignature(signer.key.signature(for: signedBytes, hash: hash))),
+        unsignedAttributes,
+      ])
   }
 }

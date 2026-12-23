@@ -10,6 +10,10 @@ public struct SwiftCrypto: AppAttestCryptography {
     Array(SHA256.hash(data: data))
   }
 
+  public func sha384(_ data: [UInt8]) -> [UInt8] {
+    Array(SHA384.hash(data: data))
+  }
+
   public func isValidSignature(
     _ signature: [UInt8],
     for message: [UInt8],

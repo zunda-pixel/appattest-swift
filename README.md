@@ -164,22 +164,24 @@ actor App {
 }
 ```
 
-`verifyAttestation` throws `InvalidAttestation`, and `verifyAssertion` throws `InvalidAssertion`. The `stage` of the latter is for the server's own records. Do not send it to the client.
+`verifyAttestation` throws `InvalidAttestation`, and `verifyAssertion` throws `InvalidAssertion`. Their `stage` says where verification stopped, with a fixed `rawValue` and nothing from the input. Log it to find out why genuine devices are rejected, but never return it to the client, because it tells an attacker which checks a forgery has passed.
 
 ## 4. [Server] What verification checks
 
 | Part | Checks |
 | --- | --- |
-| Certificates | Strict DER. Exactly leaf, intermediate and Apple's root, which is built in. Signatures, names, validity, CA constraints and key usage. |
+| Certificates | Strict DER. Exactly leaf, intermediate and Apple's root, which is built in and never part of `x5c`. Signatures, names, validity, CA constraints and key usage. |
 | Authenticator data | App ID, environment, counter, credential ID, public key and flags. |
 | Nonce | The certificate contains the hash of the authenticator data and `clientData`. |
 | Validation category | `.development` allows only development builds. `.production` allows only TestFlight and the App Store. |
-| Receipt | Apple's signature up to Apple Root CA G3, the App ID, the attested key, the type `ATTEST`, and creation at most 5 minutes ago. |
+| Receipt | Apple's signature, with exactly one intermediate between the signer and Apple Root CA G3, the App ID, the attested key, the type `ATTEST`, and creation at most 5 minutes ago. |
 | Assertion | App ID, validation category, signature, and a counter above the previous one. |
 
 Your server issues the challenges, accepts each one once, and stores the counter. Both results carry `extensions`, with the validation category and the bundle version of the running app.
 
-A receipt is CMS. Apple writes its outer structures in BER, with indefinite lengths and a split content string, so only those are read as BER. The certificates and the signer in it must be DER.
+A receipt is CMS. Apple writes its outer structures in BER, with indefinite lengths and a split content string, and CMS allows it for every structure that is not signed, so those are read as BER. The certificates, the signed attributes and the ECDSA signatures in it must be DER. The signer can use SHA-256 or SHA-384, for both the digest and the signature.
+
+The purposes in a critical extended key usage extension are not evaluated. The roots, the nonce extension of the attested certificate and the receipt extension of the signer decide what a certificate is for.
 
 ## 5. Embedded Swift and Wasm
 
@@ -191,7 +193,7 @@ Turn off the default traits, so that SwiftPM does not fetch swift-crypto:
 
 The package pins a [fork of swift-asn1](https://github.com/zunda-pixel/swift-asn1/tree/embedded) by revision, because no release of swift-asn1 compiles with Embedded Swift. SwiftPM therefore accepts this package only by revision or branch, not by version.
 
-Implement `AppAttestCryptography` with the cryptography of the host. With [swift-webcrypto](https://github.com/zunda-pixel/swift-webcrypto):
+Implement `AppAttestCryptography` with the cryptography of the host. The following uses [swift-webcrypto](https://github.com/zunda-pixel/swift-webcrypto) 0.2.0 or later. For Embedded Swift, it also needs JavaScriptKit from its `main` branch, because the latest release, 0.65.0, leaves out `JSThrowingFunction` there.
 
 ```swift
 import AppAttest
@@ -200,6 +202,10 @@ import WebCrypto
 struct HostCryptography: AppAttestCryptography {
   func sha256(_ data: [UInt8]) async throws -> [UInt8] {
     try await SHA256.hash(data)
+  }
+
+  func sha384(_ data: [UInt8]) async throws -> [UInt8] {
+    try await SHA384.hash(data)
   }
 
   func isValidSignature(
@@ -221,4 +227,11 @@ struct HostCryptography: AppAttestCryptography {
     }
   }
 }
+```
+
+`EmbeddedTests` is a program that verifies valid and changed input in Wasm:
+
+```sh
+swift build --package-path EmbeddedTests -c release --swift-sdk swift-6.4.4-RELEASE_wasm-embedded
+wasmkit run "$(swift build --package-path EmbeddedTests -c release --swift-sdk swift-6.4.4-RELEASE_wasm-embedded --show-bin-path)/EmbeddedTests.wasm"
 ```

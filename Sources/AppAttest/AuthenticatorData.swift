@@ -19,7 +19,7 @@ struct AuthenticatorData {
 struct AttestedCredential {
   let id: ArraySlice<UInt8>
   let publicKey: [UInt8]
-  let extensions: AuthenticatorExtensions
+  let extensionData: ArraySlice<UInt8>
 
   init(_ data: AuthenticatorData, environment: AppAttestEnvironment) throws {
     try require(data.counter == 0, .counter)
@@ -30,6 +30,7 @@ struct AttestedCredential {
     id = rest.removePrefix(32)
 
     let (key, extensionData) = try CBOR.decodeFirst(rest)
+    self.extensionData = extensionData
     let map = try key.map(.coseKey)
     try require(
       map.count == 5
@@ -42,7 +43,6 @@ struct AttestedCredential {
     let y = try map[-3].bytes(.coseKey)
     try require(x.count == 32 && y.count == 32, .coseKey)
     publicKey = [4] + x + y
-    extensions = try AuthenticatorExtensions(extensionData, environment: environment)
   }
 }
 

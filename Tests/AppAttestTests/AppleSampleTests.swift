@@ -141,11 +141,12 @@ private let ios27AssertionAuthenticatorData = """
   private func verifyReceipt(
     _ receipt: [UInt8]? = nil, appID: String? = nil, publicKey: [UInt8]? = nil, at now: Int64
   ) async throws {
+    var stage = InvalidAttestation.Stage.receiptFormat
     try await Receipt(
       appID: Array((appID ?? self.appID).utf8), publicKey: publicKey ?? leaf.publicKey.point
     ).verify(
       receipt?[...] ?? object.receipt, root: Certificate(TrustAnchors.apple.receipt[...]),
-      at: now, using: cryptography)
+      at: now, using: cryptography, stage: &stage)
   }
 
   /// SHA-256 of the files at https://www.apple.com/certificateauthority/
@@ -179,6 +180,31 @@ private let ios27AssertionAuthenticatorData = """
     try await verifyReceipt(at: creationTime + 300_000)
   }
 
+  /// CMS allows BER for the unsigned structures, and Apple could use it for more of them.
+  @Test func verifiesTheReceiptWithMoreBER() async throws {
+    let receipt = Array(object.receipt)
+    // The structures around these two have indefinite lengths, so replacing them needs no other
+    // change.
+    let digests = Array(receipt[20..<37])
+    let signers = Array(receipt.dropLast(6).suffix(256))
+    #expect(digests.starts(with: [0x31, 0x0f, 0x30, 0x0d]))
+    #expect(signers.starts(with: [0x31, 0x81, 0xfd, 0x30, 0x81, 0xfa]))
+    let signer = Array(signers.dropFirst(3))
+
+    let digestsInBER = indefinite(0x31, Array(digests.dropFirst(2)))
+    let signerInBER = indefinite(0x30, Array(signer.dropFirst(3)))
+    for (digests, signers) in [
+      (digestsInBER, signers), (digests, indefinite(0x31, signer)),
+      (digests, tlv(0x31, signerInBER)), (digestsInBER, indefinite(0x31, signerInBER)),
+    ] {
+      let encoded =
+        receipt[..<20] + digests + receipt[37...].dropLast(262) + signers
+        + receipt.suffix(6)
+      #expect(Array(encoded) != receipt)
+      try await verifyReceipt(Array(encoded), at: creationTime)
+    }
+  }
+
   @Test func rejectsTheReceiptForOtherInput() async throws {
     let late = await rejection { try await verifyReceipt(at: creationTime + 300_001) }
     #expect(late == "receiptCreationTime")
@@ -199,12 +225,15 @@ private let ios27AssertionAuthenticatorData = """
   /// The app in the sample came with the operating system, which neither environment allows.
   @Test func rejectsTheCategoryOfTheSample() async {
     let verifier = AppAttest(appID: appID, environment: .production, cryptography: cryptography)
+    var stage = InvalidAttestation.Stage.format
     let actual = await rejection {
       _ = try await verifier.attestation(
         decode(appleSampleAttestation), keyID: keyID,
-        clientData: Array("example_server_challenge".utf8), now: creationTime)
+        clientData: Array("example_server_challenge".utf8), now: creationTime,
+        stage: &stage)
     }
     #expect(actual == "validationCategory")
+    #expect(stage == .extensions)
   }
 
   @Test func readsAuthenticatorDataFromADevice() throws {
@@ -213,15 +242,17 @@ private let ios27AssertionAuthenticatorData = """
     let credential = try AttestedCredential(
       AuthenticatorData(attestation[...], relyingPartyID: relyingPartyID, flags: [0xc0]),
       environment: .development)
-    #expect(credential.extensions.validationCategory == .development)
-    #expect(credential.extensions.bundleVersion == "1")
+    let attested = try AuthenticatorExtensions(
+      credential.extensionData, environment: .development)
+    #expect(attested.validationCategory == .development)
+    #expect(attested.bundleVersion == "1")
     #expect(sha256(credential.publicKey)[...] == credential.id)
 
     let assertion = try AuthenticatorData(
       decode(ios27AssertionAuthenticatorData)[...], relyingPartyID: relyingPartyID, flags: [0xc0])
     #expect(assertion.counter == 1)
     let extensions = try AuthenticatorExtensions(assertion.rest, environment: .development)
-    #expect(extensions == credential.extensions)
+    #expect(extensions == attested)
   }
 }
 

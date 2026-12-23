@@ -2,6 +2,7 @@
 /// so that a Wasm host can supply Web Crypto. Servers can use `AppAttestSwiftCrypto`.
 public protocol AppAttestCryptography: Sendable {
   func sha256(_ data: [UInt8]) async throws -> [UInt8]
+  func sha384(_ data: [UInt8]) async throws -> [UInt8]
 
   /// Hashes `message` with `hash` and checks the ECDSA signature of that hash.
   ///

@@ -37,9 +37,36 @@ public struct VerifiedAttestation: Sendable, Hashable {
   public let extensions: AuthenticatorExtensions
 }
 
-/// The attestation is not valid, or the cryptography failed. It does not say more, because the
-/// reason would help an attacker.
-public struct InvalidAttestation: Error, Hashable {}
+/// The attestation is not valid, or the cryptography failed.
+public struct InvalidAttestation: Error, Hashable {
+  /// Where verification stopped, without anything from the input. This is for the server's own
+  /// records, to find out why it rejects genuine devices. Never return it to the client, because it
+  /// tells an attacker which checks a forgery has passed.
+  public let stage: Stage
+
+  public enum Stage: String, Sendable, Hashable {
+    /// The sizes, the time or the CBOR structure.
+    case format
+    /// The app ID, flags, counter, environment or credential.
+    case authenticator
+    /// The authenticator extensions are missing, as before iOS 27, or the environment does not allow
+    /// the validation category.
+    case extensions
+    /// The attested certificate or its chain.
+    case certificate
+    /// The attested key does not match the credential or the key ID.
+    case publicKey = "public_key"
+    /// The certificate is for another challenge or other authenticator data.
+    case nonce
+    /// The CMS structure or the algorithms of the receipt.
+    case receiptFormat = "receipt_format"
+    /// The certificate that signed the receipt, or its chain.
+    case receiptCertificate = "receipt_certificate"
+    case receiptSignature = "receipt_signature"
+    /// The app ID, attested key, type or creation time in the receipt.
+    case receiptContent = "receipt_content"
+  }
+}
 
 extension AppAttest {
   /// Follows https://developer.apple.com/documentation/devicecheck/validating-apps-that-connect-to-your-server
@@ -56,10 +83,12 @@ extension AppAttest {
     clientData: [UInt8],
     now: Int64
   ) async throws(InvalidAttestation) -> VerifiedAttestation {
+    var stage = InvalidAttestation.Stage.format
     do {
-      return try await attestation(object, keyID: keyID, clientData: clientData, now: now)
+      return try await attestation(
+        object, keyID: keyID, clientData: clientData, now: now, stage: &stage)
     } catch {
-      throw InvalidAttestation()
+      throw InvalidAttestation(stage: stage)
     }
   }
 
@@ -67,12 +96,14 @@ extension AppAttest {
     _ object: [UInt8],
     keyID: [UInt8],
     clientData: [UInt8],
-    now: Int64
+    now: Int64,
+    stage: inout InvalidAttestation.Stage
   ) async throws -> VerifiedAttestation {
     try require(object.count <= 65536 && keyID.count == 32, .size)
     try require(Timestamp.range.contains(now), .time)
     let object = try AttestationObject(object)
 
+    stage = .authenticator
     let credential = try AttestedCredential(
       AuthenticatorData(
         object.authenticatorData,
@@ -82,6 +113,11 @@ extension AppAttest {
       environment: environment
     )
 
+    stage = .extensions
+    let extensions = try AuthenticatorExtensions(
+      credential.extensionData, environment: environment)
+
+    stage = .certificate
     let leaf = try Certificate(object.leaf)
     try await CertificateChain(
       leaf: leaf,
@@ -89,12 +125,14 @@ extension AppAttest {
       root: Certificate(trustAnchors.attestation[...])
     ).verify(at: now, using: cryptography)
 
+    stage = .publicKey
     let publicKey = leaf.publicKey.point
     try require(
       leaf.publicKey.curve == .p256 && publicKey == credential.publicKey, .publicKey)
     try await require(
       cryptography.sha256(publicKey) == keyID && credential.id.elementsEqual(keyID), .keyID)
 
+    stage = .nonce
     let clientDataHash = try await cryptography.sha256(clientData)
     let nonce = try await cryptography.sha256(object.authenticatorData + clientDataHash)
     try require(leaf.appAttestNonce().elementsEqual(nonce), .nonce)
@@ -103,10 +141,11 @@ extension AppAttest {
       object.receipt,
       root: Certificate(trustAnchors.receipt[...]),
       at: now,
-      using: cryptography
+      using: cryptography,
+      stage: &stage
     )
     return VerifiedAttestation(
-      publicKey: publicKey, receipt: Array(object.receipt), extensions: credential.extensions)
+      publicKey: publicKey, receipt: Array(object.receipt), extensions: extensions)
   }
 }
 
@@ -156,7 +195,8 @@ public struct VerifiedAssertion: Sendable, Hashable {
 
 /// The assertion is not valid, or the cryptography failed.
 public struct InvalidAssertion: Error, Hashable {
-  /// Where verification stopped. This is for the server's own records, not for the client.
+  /// Where verification stopped, without anything from the input. This is for the server's own
+  /// records. Never return it to the client.
   public let stage: Stage
 
   public enum Stage: String, Sendable, Hashable {

@@ -1,5 +1,5 @@
-/// Why verification failed. It stays inside the library: telling a client which check failed helps
-/// an attacker. Tests use it to show that the intended check failed.
+/// The exact check that failed. Only tests use it, to show that the intended one did. Servers get the
+/// coarser `InvalidAttestation.Stage` and `InvalidAssertion.Stage`.
 enum Rejection: Error {
   case size
   case time

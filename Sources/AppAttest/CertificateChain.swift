@@ -1,5 +1,5 @@
 /// Apple uses exactly these three certificates for attestations and for receipts, so there is no
-/// path to search for.
+/// path to search for. A leaf that the root issued directly is not valid.
 struct CertificateChain {
   let leaf: Certificate
   let intermediate: Certificate
@@ -10,6 +10,8 @@ struct CertificateChain {
     for certificate in [leaf, intermediate, root] {
       try require(certificate.validity.contains(now), .certificateValidity)
     }
+    // The root is self-issued, so this also rejects the root in place of the intermediate.
+    try require(intermediate.issuer != intermediate.subject, .certificateIssuer)
     try require(!leaf.extensions.isAuthority, .certificateAuthority)
     try require(leaf.extensions.usage?.digitalSignature ?? true, .certificateUsage)
     try Self.requireAuthority(intermediate, intermediatesBelow: 0)

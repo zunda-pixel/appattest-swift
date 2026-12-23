@@ -1,4 +1,5 @@
 import Crypto
+import SwiftASN1
 
 @_spi(Testing) @testable import AppAttest
 

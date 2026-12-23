@@ -267,6 +267,9 @@ private func expectRejection(
 
 // MARK: - Certificates
 
+/// `@Test` cannot expand this type with `any` written out.
+typealias CertificatePath = any WritableKeyPath<SyntheticDevice, SyntheticCertificate> & Sendable
+
 @Suite struct CertificateChainTests {
   private static let anyExtension = SyntheticCertificate.extension([1, 2, 3], [0x05, 0x00])
 
@@ -282,9 +285,9 @@ private func expectRejection(
   @Test(
     arguments: [
       \SyntheticDevice.leaf, \.intermediate, \.receipt.signer, \.receipt.intermediate,
-    ] as [WritableKeyPath<SyntheticDevice, SyntheticCertificate> & Sendable])
+    ] as [CertificatePath])
   func acceptsCriticalKeyUsageAndPolicies(
-    _ certificate: WritableKeyPath<SyntheticDevice, SyntheticCertificate> & Sendable
+    _ certificate: CertificatePath
   ) async throws {
     var device = SyntheticDevice()
     device[keyPath: certificate].otherExtensions += [

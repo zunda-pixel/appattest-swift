@@ -1,10 +1,19 @@
-// swift-tools-version: 6.3
+// swift-tools-version: 6.4
 // The swift-tools-version declares the minimum version of Swift required to build this package.
 
 import PackageDescription
 
 let settings: [SwiftSetting] = [
-  .enableUpcomingFeature("NonisolatedNonsendingByDefault")
+  .enableUpcomingFeature("ExistentialAny"),
+  .enableUpcomingFeature("InternalImportsByDefault"),
+  .enableUpcomingFeature("MemberImportVisibility"),
+  .enableUpcomingFeature("InferIsolatedConformances"),
+  .enableUpcomingFeature("ImmutableWeakCaptures"),
+  .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+  .defaultIsolation(nil),
+  .strictMemorySafety(),
+  // The optimizer warns about code without a source location in release builds of Embedded Swift.
+  .treatAllWarnings(as: .error, .when(configuration: .debug)),
 ]
 
 let package = Package(
@@ -36,9 +45,15 @@ let package = Package(
       dependencies: [
         .product(name: "SwiftASN1", package: "swift-asn1"),
         .product(
-          name: "Crypto", package: "swift-crypto", condition: .when(traits: ["SwiftCrypto"])),
+          name: "Crypto",
+          package: "swift-crypto",
+          condition: .when(traits: ["SwiftCrypto"])
+        ),
         .product(
-          name: "WebCrypto", package: "swift-webcrypto", condition: .when(traits: ["WebCrypto"])),
+          name: "WebCrypto",
+          package: "swift-webcrypto",
+          condition: .when(traits: ["WebCrypto"])
+        ),
       ],
       swiftSettings: settings
     ),
@@ -48,7 +63,10 @@ let package = Package(
         "AppAttest",
         .product(name: "SwiftASN1", package: "swift-asn1"),
         .product(
-          name: "Crypto", package: "swift-crypto", condition: .when(traits: ["SwiftCrypto"])),
+          name: "Crypto",
+          package: "swift-crypto",
+          condition: .when(traits: ["SwiftCrypto"])
+        ),
       ],
       swiftSettings: settings
     ),

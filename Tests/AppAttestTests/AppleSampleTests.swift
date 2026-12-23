@@ -260,5 +260,5 @@ private func decode(_ base64: String) -> [UInt8] {
 }
 
 private func hex(_ bytes: [UInt8]) -> String {
-  bytes.map { String(format: "%02x", $0) }.joined()
+  bytes.map { ($0 < 16 ? "0" : "") + String($0, radix: 16) }.joined()
 }

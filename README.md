@@ -4,6 +4,17 @@
 [![](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fzunda-pixel%2Fappattest-swift%2Fbadge%3Ftype%3Dplatforms)](https://swiftpackageindex.com/zunda-pixel/appattest-swift)
 
 
+Verifies App Attest attestations, their receipts and assertions on a server.
+
+It runs on ordinary servers and, with Embedded Swift, in Wasm. A package trait selects the cryptography:
+
+| Trait | Cryptography |
+| --- | --- |
+| `SwiftCrypto` (default) | [swift-crypto](https://github.com/apple/swift-crypto) |
+| `WebCrypto` | Web Crypto of a JavaScript host, through [swift-webcrypto](https://github.com/zunda-pixel/swift-webcrypto) |
+
+Verification requires the [authenticator extensions](https://developer.apple.com/documentation/devicecheck/attestation-object-validation-guide) of iOS 27 and later. Older systems do not send them, so their attestations and assertions are rejected.
+
 ## 1. [Server] Generate challenge and return to Client(iOS)
 
 ```swift
@@ -98,15 +109,11 @@ actor App {
     assertion: Data,
     bodyData: Data
   ) async throws {
-    let appIDPrefix = ProcessInfo.processInfo.environment["APP_ID_PREFIX"]! // PH3HCZ4AK6
-    let bundleId = ProcessInfo.processInfo.environment["BUNDLE_ID"]! // com.example.memo
-  
     let appAttest = AppAttest(
-      appIDPrefix: appIDPrefix,
-      bundleId: bundleId,
+      appID: ProcessInfo.processInfo.environment["APP_ID"]!, // PH3HCZ4AK6.com.example.memo
       environment: .development
     )
-  
+
     let body = try JSONDecoder().decode(Body.self, from: bodyData)
 
     try verifyChallenge(
@@ -114,22 +121,33 @@ actor App {
       sessionId: sessionId,
       challengeData: body.challenge
     )
-    
+
+    guard let keyId = Data(base64Encoded: body.keyId) else {
+      throw AppAttestError.invalidKeyId
+    }
+
     let attestation = try await appAttest.verifyAttestation(
-      challenge: body.challenge,
-      keyId: body.keyId,
-      attestation: attestation
+      Array(attestation),
+      keyID: Array(keyId),
+      clientData: Array(body.challenge),
+      now: Int64(Date.now.timeIntervalSince1970 * 1000)
     )
-  
-    let previousCounter = countersByKeyId[body.keyId] ?? attestation.authenticatorData.counter
-    let counter = try appAttest.verifyAssertion(
-      assertion: assertion,
-      payload: bodyData,
-      certificate: attestation.statement.credentialCertificate,
-      counter: previousCounter
+
+    // Keep `attestation.publicKey` to verify later assertions of the same key.
+    let previousCounter = countersByKeyId[body.keyId] ?? 0
+    let assertion = try await appAttest.verifyAssertion(
+      Array(assertion),
+      publicKey: attestation.publicKey,
+      previousCounter: previousCounter,
+      clientData: Array(bodyData)
     )
-    countersByKeyId[body.keyId] = counter
-    
+
+    // Another request can finish during the verification. Accept only one with this counter.
+    guard countersByKeyId[body.keyId] ?? 0 == previousCounter else {
+      throw AppAttestError.counterReused
+    }
+    countersByKeyId[body.keyId] = assertion.counter
+
     print(body.name)
     print(body.age)
   }
@@ -148,38 +166,44 @@ actor App {
 }
 ```
 
-## 4. [Server] Read the iOS 27 authenticator extensions
+`verifyAttestation` throws `InvalidAttestation`, and `verifyAssertion` throws `InvalidAssertion`. Their `stage` says where verification stopped, with a fixed `rawValue` and nothing from the input. Log it to find out why genuine devices are rejected, but never return it to the client, because it tells an attacker which checks a forgery has passed.
 
-On iOS 27 and later, App Attest appends [authenticator extensions](https://developer.apple.com/documentation/devicecheck/attestation-object-validation-guide) to the authenticator data. They are exposed as `extensions`, which is `nil` whenever the authenticator data carries no extension map at all. A map whose keys this package does not recognise is reported with every property `nil`, so a future renaming reads as "nothing readable" rather than as an old device. Treat the extensions as an additional signal rather than as a hard requirement.
+## 4. [Server] What verification checks
+
+| Part | Checks |
+| --- | --- |
+| Certificates | Strict DER. Exactly leaf, intermediate and Apple's root, which is built in and never part of `x5c`. Signatures, names, validity, CA constraints and key usage. |
+| Authenticator data | App ID, environment, counter, credential ID, public key and flags. |
+| Nonce | The certificate contains the hash of the authenticator data and `clientData`. |
+| Validation category | `.development` allows only development builds. `.production` allows only TestFlight and the App Store. |
+| Receipt | Apple's signature, with exactly one intermediate between the signer and Apple Root CA G3, the App ID, the attested key, the type `ATTEST`, and creation at most 5 minutes ago. |
+| Assertion | App ID, validation category, signature, and a counter above the previous one. |
+
+Your server issues the challenges, accepts each one once, and stores the counter. Both results carry `extensions`, with the validation category and the bundle version of the running app.
+
+A receipt is CMS. Apple writes its outer structures in BER, with indefinite lengths and a split content string, and CMS allows it for every structure that is not signed, so those are read as BER. The certificates, the signed attributes and the ECDSA signatures in it must be DER. The signer can use SHA-256 or SHA-384, for both the digest and the signature.
+
+The purposes in a critical extended key usage extension are not evaluated. The roots, the nonce extension of the attested certificate and the receipt extension of the signer decide what a certificate is for.
+
+## 5. Embedded Swift and Wasm
+
+Select Web Crypto instead of the default. SwiftPM then does not fetch swift-crypto:
 
 ```swift
-let attestation = try await appAttest.verifyAttestation(
-  challenge: body.challenge,
-  keyId: body.keyId,
-  attestation: attestation
-)
-
-if let extensions = attestation.authenticatorData.extensions {
-  // `apple_validation_category_01`: how the OS validated the running app.
-  switch extensions.validationCategory {
-  case .appStore, .testFlight:
-    break
-  case nil:
-    // The map carried no readable category; fall back to the other checks.
-    break
-  default:
-    // Development, enterprise, Developer ID, locally signed, ...
-    throw AppAttestError.unexpectedValidationCategory
-  }
-
-  // `apple_bundle_version_01`: the bundle version of the running app.
-  print(extensions.bundleVersion ?? "unknown")
-}
+.package(url: "https://github.com/zunda-pixel/appattest-swift", revision: "...", traits: ["WebCrypto"])
 ```
 
-Assertions carry the same extensions on `Assertion.AuthenticatorData.extensions`, but `verifyAssertion` returns only the counter, so reaching them means decoding the assertion yourself with `CBORDecoder().decode(Assertion.self, from: [UInt8](assertion))`.
+The package pins a [fork of swift-asn1](https://github.com/zunda-pixel/swift-asn1/tree/embedded) by revision, because no release of swift-asn1 compiles with Embedded Swift. SwiftPM therefore accepts this package only by revision or branch, not by version.
 
-Those extension bytes sit inside the `rawData` that `verifyAssertion` checks the P-256 signature over, so they are authentic as soon as that call has succeeded **for the same bytes**. The hazard is not that they go unverified, it is that nothing ties the decode to the verification: decode the exact `Data` you passed to `verifyAssertion`, after it returned, and treat an `Assertion` decoded without a matching successful call as attacker-controlled input.
+This trait works only in a JavaScript host. Elsewhere the program compiles but crashes at the first verification.
 
-> [!NOTE]
-> The WebAuthn flags byte is not a reliable signal here. `ED` (extension data included) is set by iOS 27.0 but clear in the sample in Apple's validation guide, and iOS 27.0 sets `AT` on assertions that carry no attested credential data. The extensions are therefore located by the trailing CBOR rather than by the flags. The full authenticator data is still kept in `rawData` and used for nonce and signature verification.
+Embedded Swift also needs JavaScriptKit from its `main` branch, because the latest release, 0.65.0, leaves out `JSThrowingFunction` there. Add that dependency to your own package.
+
+For other cryptography, pass `traits: []` and your own `AppAttestCryptography` to `AppAttest(appID:environment:cryptography:)`. If another package in the same build turns on the second trait, `AppAttest(appID:environment:)` is ambiguous. Then write `AppAttest<WebCryptography>` or `AppAttest<SwiftCrypto>`.
+
+`EmbeddedTests` is a program that verifies valid and changed input in Wasm:
+
+```sh
+swift build --package-path EmbeddedTests -c release --swift-sdk swift-6.4.4-RELEASE_wasm-embedded
+wasmkit run "$(swift build --package-path EmbeddedTests -c release --swift-sdk swift-6.4.4-RELEASE_wasm-embedded --show-bin-path)/EmbeddedTests.wasm"
+```

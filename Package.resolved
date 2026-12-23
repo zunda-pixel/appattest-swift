@@ -1,5 +1,5 @@
 {
-  "originHash" : "db6c88ff164c24e905fe4302ef32fcd4a9c785da120b496900dcc6582a4bd6d6",
+  "originHash" : "1e9ed47d5a977f546778cfac75e1a197ce501749aa7f2da77bbea19b13fa6ad6",
   "pins" : [
     {
       "identity" : "javascriptkit",
@@ -15,7 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/zunda-pixel/swift-asn1.git",
       "state" : {
-        "revision" : "c0e01cbbbec1eaa5266e9e1f846c3cd0d73e4270"
+        "revision" : "c0e01cbbbec1eaa5266e9e1f846c3cd0d73e4270",
+        "version" : "1.8.100"
       }
     },
     {

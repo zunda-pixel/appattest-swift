@@ -190,10 +190,10 @@ The purposes in a critical extended key usage extension are not evaluated. The r
 Select Web Crypto instead of the default. SwiftPM then does not fetch swift-crypto:
 
 ```swift
-.package(url: "https://github.com/zunda-pixel/appattest-swift", revision: "...", traits: ["WebCrypto"])
+.package(url: "https://github.com/zunda-pixel/appattest-swift", from: "0.5.1", traits: ["WebCrypto"])
 ```
 
-The package pins a [fork of swift-asn1](https://github.com/zunda-pixel/swift-asn1/tree/embedded) by revision, because no release of swift-asn1 compiles with Embedded Swift. SwiftPM therefore accepts this package only by revision or branch, not by version.
+The package requires a [fork of swift-asn1](https://github.com/zunda-pixel/swift-asn1/tree/embedded), because no release of swift-asn1 compiles with Embedded Swift. The fork is release 1.8.1 with those changes, tagged 1.8.100. Another package in the same build that requires a newer swift-asn1 conflicts with it.
 
 This trait works only in a JavaScript host. Elsewhere the program compiles but crashes at the first verification.
 

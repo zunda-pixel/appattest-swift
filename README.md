@@ -195,6 +195,8 @@ Select Web Crypto instead of the default. SwiftPM then does not fetch swift-cryp
 
 The package pins a [fork of swift-asn1](https://github.com/zunda-pixel/swift-asn1/tree/embedded) by revision, because no release of swift-asn1 compiles with Embedded Swift. SwiftPM therefore accepts this package only by revision or branch, not by version.
 
+This trait works only in a JavaScript host. Elsewhere the program compiles but crashes at the first verification.
+
 Embedded Swift also needs JavaScriptKit from its `main` branch, because the latest release, 0.65.0, leaves out `JSThrowingFunction` there. Add that dependency to your own package.
 
 For other cryptography, pass `traits: []` and your own `AppAttestCryptography` to `AppAttest(appID:environment:cryptography:)`. If another package in the same build turns on the second trait, `AppAttest(appID:environment:)` is ambiguous. Then write `AppAttest<WebCryptography>` or `AppAttest<SwiftCrypto>`.

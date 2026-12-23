@@ -31,11 +31,9 @@ let package = Package(
     .default(enabledTraits: ["SwiftCrypto"]),
   ],
   dependencies: [
-    // The fork is release 1.8.1 with the changes that Embedded Swift needs.
-    .package(
-      url: "https://github.com/zunda-pixel/swift-asn1.git",
-      revision: "c0e01cbbbec1eaa5266e9e1f846c3cd0d73e4270"
-    ),
+    // The fork is release 1.8.1 with the changes that Embedded Swift needs. Its tag is a version, so that
+    // this package can be required by version too.
+    .package(url: "https://github.com/zunda-pixel/swift-asn1.git", exact: "1.8.100"),
     .package(url: "https://github.com/apple/swift-crypto.git", "4.5.0"..<"6.0.0"),
     .package(url: "https://github.com/zunda-pixel/swift-webcrypto.git", from: "0.2.0"),
   ],

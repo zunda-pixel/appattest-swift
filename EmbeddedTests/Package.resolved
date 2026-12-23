@@ -6,7 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/zunda-pixel/swift-asn1.git",
       "state" : {
-        "revision" : "c0e01cbbbec1eaa5266e9e1f846c3cd0d73e4270"
+        "revision" : "c0e01cbbbec1eaa5266e9e1f846c3cd0d73e4270",
+        "version" : "1.8.100"
       }
     }
   ],
